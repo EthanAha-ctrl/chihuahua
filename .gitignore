@@ -139,3 +139,6 @@ MUJOCO_LOG.TXT
 # Locally installed external tools
 /.tools/
 
+
+# Obsidian per-machine UI state
+/docs/reference/.obsidian/workspace.json
