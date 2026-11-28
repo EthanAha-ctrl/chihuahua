@@ -63,7 +63,18 @@ uv run python -m src.components.z_common.fit_actuator_thermal
 | SteadyWin GIM3505-8 V1.1+GDZ34 | 97 | 29 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
 | SteadyWin GIM4305-10 V1.1+GDZ34 | 150 | 46 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
 | DAMIAO DM-J3507-2EC (24 V) | 150 | 46 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| Feetech STS3215 (7.4 V) | 55 | 17 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| Feetech STS3215 (12 V) | 55 | 17 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| Feetech STS3032 (6 V) | 20.6 | 6 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| Feetech SCS0009 (6 V) | 13.2 | 4 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| ROBOTIS DYNAMIXEL XL330-M288-T (5 V) | 18 | 5 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| ROBOTIS DYNAMIXEL XC330-T288-T (11.1 V) | 23 | 7 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| ROBOTIS DYNAMIXEL XL430-W250-T (11.1 V) | 57.2 | 17 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| Hiwonder LX-16A (7.4 V) | 54 | 16 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| Hiwonder HTD-45H (11.1 V) | 64 | 19 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
+| TowerPro MG90S (4.8 V) | 13.4 | 4 | 780 | 0.85 | 跨品牌外推，依据 CubeMars |
 
 - AKE60-8（260 g）与 GIM3505-8（97 g）的质量在两个已拟合型号（140 g、190 g）之外，属于外推；GIM4305-10 与 DM-J3507-2EC（150 g）在其间。AKE 系列中 AKE80-8 与 AKE90-8 的官方页没有温升曲线。
 - 两个已拟合型号的慢时间常数随质量减小（1140 s 对 540 s），没有可用的质量规律，故取几何平均。两次测试的时长不同（AKE40-6 最长 77 分钟，AKE50-8 最长 35 分钟），慢模态只占温升的 15%。
 - 跨品牌外推假定 SteadyWin 与 DAMIAO 的额定扭矩同 CubeMars 一样对应稳态温升上限，且散热结构相近。这两点没有厂家数据支持。
+- Feetech、DYNAMIXEL、Hiwonder、TowerPro 共十个型号是带高减速比齿轮箱的小型舵机，质量为 13 至 55 g，远在已拟合型号的 140 至 190 g 之外，结构也与准直驱执行器不同。它们的参数同样由 CubeMars 外推而来，可信度最低。其中 DYNAMIXEL、Hiwonder、TowerPro 六个型号的额定扭矩本身是堵转扭矩 1/5 的约定值，热模型以它作归一化基准。Feetech 规格书给出的过热保护阈值为 70 ℃。

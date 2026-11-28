@@ -102,13 +102,13 @@
 | build.elastomer_material | tpu_95a | string |
 | build.actuators.waist_yaw | CubeMars AKE40-6 | string |
 | build.actuators.waist_pitch | CubeMars AKE40-6 | string |
-| build.actuators.hip_ab | CubeMars AKE40-6 | string |
+| build.actuators.hip_ab | Feetech STS3215 (12 V) | string |
 | build.actuators.hip_pitch | CubeMars AKE40-6 | string |
-| build.actuators.knee_bend | CubeMars AKE40-6 | string |
-| build.actuators.toe_bend | CubeMars AKE40-6 | string |
-| build.actuators.neck_yaw | CubeMars AKE40-6 | string |
-| build.actuators.neck_pitch | CubeMars AKE40-6 | string |
-| build.actuators.head_claw | CubeMars AKE40-6 | string |
+| build.actuators.knee_bend | Feetech STS3215 (12 V) | string |
+| build.actuators.toe_bend | Feetech STS3215 (12 V) | string |
+| build.actuators.neck_yaw | Feetech STS3215 (12 V) | string |
+| build.actuators.neck_pitch | Feetech STS3215 (12 V) | string |
+| build.actuators.head_claw | Feetech STS3215 (12 V) | string |
 | build.battery.name | lipo_3s_1500mah | string |
 | build.battery.mount_frame | waist | string |
 | build.battery.placement_m.x | 0.01 | number |

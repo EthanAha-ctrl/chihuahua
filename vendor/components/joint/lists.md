@@ -8,9 +8,23 @@
 | SteadyWin GIM3505-8 V1.1+GDZ34  | 97   | 0.67        | 1.79        | 8   | GDZ34 | [产品页](https://steadywin-motor.com/products/built-in-planetary-reduction-motor-aloha-accessories-quadruped-robot-joint-module) · [GDZ 参数表](https://dd-prod-us-west.s3.us-west-004.backblazeb2.com/files/pc3kjn-ep/1594c9b8/Planetary-Reduction-Motor-Selection-Table-GDZ-Driver.xlsx) · [RCDrone (版本待核对)](https://rcdrone.top/products/steadywin-gim3505-8-planetary-reducer-servo-motor)                                                                                                             | 0 | 41.89 |
 | SteadyWin GIM4305-10 V1.1+GDZ34 | 150  | 1.05        | 3.82        | 10  | GDZ34 | [产品页](https://steadywin-motor.com/products/built-in-planetary-reduction-motor-aloha-accessories-quadruped-robot-joint-module-2) · [GDZ 参数表](https://dd-prod-us-west.s3.us-west-004.backblazeb2.com/files/pc3kjn-ep/1594c9b8/Planetary-Reduction-Motor-Selection-Table-GDZ-Driver.xlsx) · [AIFitLab (配置待核对)](https://aifitlab.com/products/steadywin-gim4305-planetary-reducer-servo-motor) · [Pupper V3 (配置待核对)](https://pupper-v3-documentation.readthedocs.io/en/latest/learn_more/tech_specs.html) | 0 | 42.10 |
 | DAMIAO DM-J3507-2EC (24 V)        | 150  | 0.8         | 3           | 7   | 内置    | [厂家](https://www.mdmbot.com/index.php?c=show&id=118) · [AIFitLab](https://aifitlab.com/products/damiao-dm-j3507-2ec-motor) · [RoboticsCenter](https://www.roboticscenter.ai/ar/store/product/damiao-dm-j3507-2ec)                                                                                                                                                                                                                                                                                   | 0 | 48.17 |
+| Feetech STS3215 (7.4 V) | 55 | 0.490 | 1.912 | 345 | 内置 | [厂家规格书](https://www.feetech.cn/Data/feetechrc/upload/file/20260622/6391772523943436695270694.pdf) · [厂家产品页](https://www.feetechrc.com/74v-19-kgcm-plastic-case-metal-tooth-magnetic-code-double-axis-ttl-series-steering-gear.html) | 0 | 5.45 |
+| Feetech STS3215 (12 V) | 55 | 0.981 | 2.942 | 345 | 内置 | [厂家规格书](https://www.feetechrc.com/Data/feetechrc/upload/file/20260622/6391772519923113075854851.pdf) · [厂家产品页](https://www.feetechrc.com/525603.html) | 0 | 4.71 |
+| Feetech STS3032 (6 V) | 20.6 | 0.147 | 0.441 | 205 | 内置 | [厂家规格书](https://www.feetechrc.com/Data/feetechrc/upload/file/20260622/6391772535103966341968672.pdf) · [厂家产品页](https://www.feetechrc.com/568388.html) | 0 | 11.62 |
+| Feetech SCS0009 (6 V) | 13.2 | 0.074 | 0.226 | 416 | 内置 | [厂家规格书](https://www.feetechrc.com/Data/feetechrc/upload/file/20220915/6379883463905538176347522.pdf) · [厂家产品页](https://www.feetechrc.com/6v-23kg-serial-bus-steering-gear_65522.html) | 0 | 10.47 |
+| ROBOTIS DYNAMIXEL XL330-M288-T (5 V) | 18 | 0.104 | 0.520 | 288.4 | 内置 | [ROBOTIS e-Manual](https://emanual.robotis.com/docs/en/dxl/x/xl330-m288/) | 0 | 10.79 |
+| ROBOTIS DYNAMIXEL XC330-T288-T (11.1 V) | 23 | 0.184 | 0.920 | 288.35 | 内置 | [ROBOTIS e-Manual](https://emanual.robotis.com/docs/en/dxl/x/xc330-t288/) | 0 | 6.81 |
+| ROBOTIS DYNAMIXEL XL430-W250-T (11.1 V) | 57.2 | 0.280 | 1.400 | 258.5 | 内置 | [ROBOTIS e-Manual](https://emanual.robotis.com/docs/en/dxl/x/xl430-w250/) | 0 | 5.97 |
+| Hiwonder LX-16A (7.4 V) | 54 | 0.392 | 1.961 | N/A | 内置 | [厂家产品页](https://www.hiwonder.com/products/lx-16a) | 0 | 7.48 |
+| Hiwonder HTD-45H (11.1 V) | 64 | 0.883 | 4.413 | N/A | 内置 | [厂家产品页](https://www.hiwonder.com/products/htd-45h) | 0 | 5.82 |
+| TowerPro MG90S (4.8 V) | 13.4 | 0.035 | 0.177 | N/A | 内置 | [厂家产品页](https://www.towerpro.com.tw/product/mg90s-3/) | 0 | 10.47 |
 
 `driver_mass_kg`：SteadyWin 与 DAMIAO 的驱动器已含在“重量 g”内，故为 0。CubeMars 三个型号的驱动板为外配（AKE40-6 配 AK48-2405-2D-A2），其质量尚无数据，暂记为 0。
 
 `max_speed_rad_s`：减速后输出端的空载最高转速，由厂家给出的 rpm 换算。AKE40-6 330 rpm、AKE50-8 320 rpm、AKE60-8 240 rpm（CubeMars 官方产品页的产品对比表，24 V）；GIM3505-8 400 rpm（SteadyWin 官方产品页规格表，GDZ34，24 V）；GIM4305-10 402 rpm（AIFitLab 产品页，GDZ34，24 V）；DM-J3507-2EC 460 rpm（达妙官方产品页参数图，24 V）。
+
+Feetech 四行取自厂家规格书：额定扭矩为“额定负载 Rated Torque”一行，峰值扭矩为堵转扭矩，由 kg·cm 按 0.0980665 换算；转速为空载转速。STS3215 (7.4 V) 的厂家产品页与规格书数值不一致（产品页额定 6.5 kg·cm@6V），此处取规格书。规格书未说明额定扭矩对应的工作制。
+
+DYNAMIXEL、Hiwonder、TowerPro 六行：厂家未公布额定或持续扭矩，表中“额定/持续扭矩”一列取堵转扭矩的 1/5，是约定值，并非厂家数据。峰值扭矩为所标电压下的堵转扭矩。Hiwonder 与 TowerPro 的转速由厂家给出的 sec/60° 换算，厂家未注明是否为空载值，也未公布减速比。LX-16A 的厂家页面上堵转扭矩有三组不同数值，此处取规格表中的 20 kg·cm@7.4V。MG90S 没有位置反馈。
 
 ![Actuator mass vs torque](../../../docs/actuator_mass_torque.png)
