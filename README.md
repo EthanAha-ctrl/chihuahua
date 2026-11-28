@@ -131,7 +131,7 @@ d^{(k)} &= \arg\min_{d\in\mathcal{D}}\ F^{(k)}(d) \quad \text{s.t.}\quad c(d)\ge
 | --- | --- | --- |
 | 8, 9 | Reward | Reward 是独立的: 只由 task 定义, 与设计目标, 设计变量无关. 不为设计评价而增删奖励项. |
 | 10 | 能耗 | 能耗不进入设计评价. 设计评价只看任务成功. |
-| — | 力矩限制 | 仿真中对每个执行器同时执行两条限制. 瞬时力矩不超过该型号的峰值扭矩. 持续力矩由热模型判定: 归一化绕组温升 $`\vartheta`$ 满足 $`t_{\mathrm{th}}\,\dot\vartheta=(\tau/\tau_{\mathrm{rated}})^2-\vartheta`$, 要求 $`\vartheta\le 1`$. $`\vartheta=1`$ 对应以额定扭矩长期运行时的稳态温升, 因此稳态增益由额定扭矩确定, 每个型号只需再补一个热时间常数 $`t_{\mathrm{th}}`$. 峰值与额定扭矩取自 [joint list](vendor/components/joint/lists.md); $`t_{\mathrm{th}}`$ 厂家页面未公布, joint list 须补这一列, 取得之前热模型无法运行. 并联弹簧与凹轮替电机分担力矩, 它们对任务成功的作用经由这两条限制进入评价. |
+| — | 力矩限制 | 仿真中对每个执行器同时执行两条限制. 瞬时力矩不超过该型号的峰值扭矩. 持续力矩由双时间常数热模型判定: 归一化温升 $`\vartheta=a\,\vartheta_f+(1-a)\,\vartheta_s`$, 其中 $`t_f\,\dot\vartheta_f=(\tau/\tau_{\mathrm{rated}})^2-\vartheta_f`$, $`t_s\,\dot\vartheta_s=(\tau/\tau_{\mathrm{rated}})^2-\vartheta_s`$, 要求 $`\vartheta\le 1`$. $`\vartheta=1`$ 对应以额定扭矩长期运行时的稳态温升. 峰值与额定扭矩取自 [joint list](vendor/components/joint/lists.md); 每个型号的 $`t_f, t_s, a`$ 由厂家温升曲线拟合, 见 [temperature rise](vendor/components/joint/temperature_rise.md). CubeMars AKE40-6 与 AKE50-8 有厂家曲线; AKE60-8 按 CubeMars 系列内外推; SteadyWin 与 DAMIAO 没有同品牌的温升曲线, 这三个型号由 CubeMars 的拟合结果跨品牌外推, 并在参数表中标明. 并联弹簧与凹轮替电机分担力矩, 它们对任务成功的作用经由这两条限制进入评价. |
 | 15 | 候选评价 | 设计选择阶段做 domain randomization. 所有候选共用同一组随机化抽样, 每个候选在这组抽样上多次 rollout 取平均. |
 | 16 | 部署 | 部署不在设计范围内. 涉及时取 student 策略: 不读取设计参数, 由历史观测推断. |
 | 17 | 弹簧补偿 | 由策略自行学习, 弹簧与凹轮参数作为策略输入. 不加解析前馈. |
