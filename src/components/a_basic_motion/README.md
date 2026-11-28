@@ -213,6 +213,6 @@ uv run python -m src.components.z_common.mass_model --out-dir /tmp/chihuahua_bas
 
 Actuator selection
 
-候选数据见 [joint list](vendor/components/joint/lists.md)。当前不要求连续松弛或梯度穿过内部优化。
-中层负责 geometry / material，最内层在固定设计下训练 controller；这项外层决定不额外规定中层或 RL 的算法。
+候选数据见 [joint list](vendor/components/joint/lists.md)。Actuator 选型不做连续松弛，设计层直接评价真实型号。
+Actuator 选型与 geometry / 传动 / 弹性元件同属一个设计层；controller 是跨设计共享的设计条件策略，结构定径由载荷回路完成。这项决定不额外规定设计层搜索或 RL 的算法。
 a. 给定 geometry 的基本运动是独立组件，不属于任何优化循环。

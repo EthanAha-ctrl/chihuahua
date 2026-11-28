@@ -2,13 +2,13 @@
 
 https://chiwuawua.com/
 
-This repo is trying to build a loop, inner loop, outer loop, co-optimize geometry, material, actuator, controller for a single set of goals: small set of action tasks (3K tasks). With the design, we'll able to build up a quadrupedal robot。
+This repo is trying to build a loop, co-optimize geometry, material, actuator, transmission, elastic element, controller for a single set of goals: small set of action tasks (3K tasks). With the design, we'll able to build up a quadrupedal robot。
 
 The loop will be:
 
-- Outer loop: actuator, selection from component list
-  - Inner loop: geometry, FEM/FEA
-    - Inner inner loop: RL control with few human-labeling, Mujoco
+- Design level: one design vector $`d`$, actuator selection from component list + geometry + transmission + elastic element
+  - Controller: design-conditioned RL control with few human-labeling, Mujoco. Retrained every round starting from the previous round's policy, reused across candidate designs within a round
+  - Load loop: MuJoCo peak loads, FEM/FEA sizing of wall thickness / material / local topology, mass and inertia fed back to MuJoCo
 
 With that we'll be able to get an quadrupedal robot that is highly optimized for `wild survival` which is defined by the 3K tasks.
 
@@ -26,95 +26,115 @@ Get parts ready:
 
 ## Phase 2, the loop
 
-### 2.1 Construct the loop
+### 2.1 Design vector
 
-With these parts, we construct the outer inner loop:
+Actuator 与 geometry 位于同一个设计层. 设计向量 $`d`$ 取 [docs/reference](docs/reference) 中各论文所优化硬件变量的并集:
+
+| 变量组 | 内容 | 类型 | 来源 |
+| --- | --- | --- | --- |
+| Actuator 选型 | 13 个槽位各从 Actuator List 选一个总成型号, 减速比随型号确定. 前肢 `hip_ab` / `hip_pitch` / `knee_bend` / `toe_bend`; 后肢同四个; 躯干 `waist_yaw` / `waist_pitch` / `neck_yaw` / `neck_pitch` / `head_claw` | 离散, 目录 | Dinev, Meta-RL |
+| 腿部几何 | 前肢, 后肢各三段长度 (upper, lower, 趾段); 腿安装点位置 | 连续 | Dinev, Ha 2018, Schaff, David Ha, Meta-RL, Dogger |
+| 躯干与布局 | 前后躯干长度, 宽度; 腰关节间距; 颈长; 头爪尺寸; 电池与电子部件位置 | 连续 | Dinev |
+| 传动 | 执行器安装点, 力臂, 连杆机构尺寸 | 连续 | Ha 2018 |
+| 并联弹性元件 | 装在 `knee_bend`, 与电机并联, 沿用 ANYmal PEA 的布置; 前肢, 后肢各一组. 弹簧刚度, 平衡位置, engagement offset | 连续 | ANYmal PEA, Dogger |
+| 椭圆变矩凹轮 | 装在 `knee_bend`, 弹簧经钢丝绕过凹轮, 沿用 ANYmal PEA 的布置; 前肢, 后肢各一组. 长短轴 $`a, b`$, 初始角 $`\phi_0`$ | 连续 | ANYmal PEA |
+| 关节属性 | 关节角度限位 | 连续 | DERL |
+
+对称性: 左右一致, 前后肢分开. 腿部各变量组在前肢, 后肢各有一份独立取值; 躯干关节 (腰, 颈, 头爪) 各一份. 整机 21 个执行器: 每腿 4 个, 躯干 5 个.
+
+并集中有两类变量不进入 $`d`$:
+
+- 身体拓扑 (肢体数量, 关节数量; Sims, DERL): 固定为四足. 设计条件 controller 要求所有候选设计共享同一状态空间与动作空间.
+- 结构拓扑与材料分配 (COSMIC): 归入载荷回路的结构变量 $`s`$, 包括壁厚, 材料, 局部拓扑. 它们只通过质量和惯量影响 controller.
+
+目录选型不做连续松弛. 每个 actuator 型号由其物理参数表示 (质量, 转子惯量, 减速比, 力矩上限, 转速上限, 电机常数), Actuator List 中的型号是该参数空间里的真实点. 设计域 $`\mathcal{D}`$ 覆盖整个 Actuator List 的参数范围, 设计层直接评价真实型号, 混合执行器不出现在任何评价中.
+
+### 2.2 Construct the loop
 
 ```mermaid
 flowchart TD
     TASK["e. Task, Reward. RL."]
     LIST["Actuator List"]
+    DOMAIN["设计域 D<br/>覆盖 Actuator List 的物理参数范围"]
 
-    subgraph OUTER["Outer loop, actuator selection"]
-        A["AI coding agent selects actuator combinations<br/>Gradient-free search"]
-
-        subgraph INNER["mid loop: Opt for geometry / material"]
-            G["geometry / material design"]
-            SIM["b. 构建 MuJoCo 模型<br/>重力 + 地面 + 执行器参数 + 凹轮传动"]
-
-            subgraph RL["最内层循环: 固定设计, 优化 controller"]
-                HUMAN["d. Scuf Omega<br/>人工控制与动作标注"]
-                TRAIN["e. RL 训练 controller"]
-                RUN["b. MuJoCo 执行任务"]
-                REWARD["e. 计算 Reward"]
-                TRAIN --> RUN --> REWARD --> TRAIN
-                HUMAN --> TRAIN
-            end
-
-            EVAL["评估 controller<br/>记录任务表现与载荷轨迹"]
-            SNAP["episode 全局绝对力矩峰值 + 接触面合力峰值<br/>相同时刻去重"]
-            FEM["c. FEM / FEA<br/>整机 / 局部整条传力路径 / 两者"]
-            UPDATE["根据任务表现与结构结果<br/>更新 geometry / material"]
-
-            G --> SIM --> TRAIN
-            RUN --> EVAL
-            EVAL --> SNAP --> FEM --> UPDATE
-            EVAL --> UPDATE
-            UPDATE -->|"继续结构优化"| G
-        end
-
-        RESULT["当前 actuator 配置的优化结果<br/>geometry + material + controller + 任务表现"]
-        COMPARE["比较执行器配置"]
-        A --> G
-        A --> SIM
-        UPDATE -->|"达到中层停止条件"| RESULT
-        RESULT --> COMPARE
-        COMPARE -->|"下一组 actuator"| A
+    subgraph POLICY["Controller: 设计条件策略, 每轮训练一次"]
+        PRIOR["Motion prior: 上一轮的策略权重<br/>第零轮从零训练"]
+        HUMAN["d. Scuf Omega<br/>人工控制与动作标注"]
+        SAMPLE["从整个 D 采样设计 d"]
+        TRAIN["e. RL 训练 π(a | s, d)"]
+        RUNA["b. MuJoCo 执行任务"]
+        REWARD["e. 计算 Reward"]
+        SAMPLE --> TRAIN --> RUNA --> REWARD --> TRAIN
+        HUMAN --> TRAIN
+        PRIOR --> TRAIN
     end
 
+    subgraph DESIGN["设计层: Gradient-free search"]
+        A["AI coding agent 提出候选设计 d<br/>actuator 型号 + geometry + 传动 + 弹性元件"]
+
+        subgraph LOAD["载荷回路: 不动点迭代, 不重训 RL"]
+            SIM["b. 构建 MuJoCo 模型<br/>重力 + 地面 + 执行器参数 + 凹轮传动 + 弹簧"]
+            RUN["b. π 执行任务集"]
+            SNAP["episode 全局绝对力矩峰值 + 接触面合力峰值<br/>相同时刻去重"]
+            FEM["c. FEM / FEA 定径<br/>整机 / 局部整条传力路径 / 两者"]
+            MASS["更新质量 / 惯量"]
+            SIM --> RUN --> SNAP --> FEM --> MASS
+            MASS -->|"质量未收敛"| SIM
+        end
+
+        EVAL["评价候选设计<br/>任务表现 + 结构可行性"]
+        COMPARE["比较候选设计"]
+        A --> SIM
+        MASS -->|"质量收敛"| EVAL --> COMPARE
+        COMPARE -->|"下一组候选"| A
+    end
+
+    RETRAIN["固定选定设计<br/>以最后一轮策略为起点, 训练 controller 并验证"]
+    FINAL["输出选定设计与 controller"]
+
+    LIST --> DOMAIN --> SAMPLE
     LIST --> A
     TASK --> TRAIN
     TASK --> EVAL
-    COMPARE -->|"达到外层停止条件"| FINAL["输出选定设计与 controller"]
+    TRAIN -->|"冻结策略"| RUN
+    COMPARE -->|"本轮结束, 进入下一轮"| PRIOR
+    COMPARE -->|"达到停止条件"| RETRAIN --> FINAL
 ```
 
-### 2.2 Differentiable
-
-Build parametric model of the actuator set.
-
-希望任务表现的梯度, 能一路传回 actuator 参数, 并且包含 geometry/material 重新优化, controller 重新训练后的影响.
-
-用 $`a`$ 表示 actuator 参数, $`x`$ 表示 geometry/material 参数, $`\theta`$ 表示 controller 参数:
+整个流程按轮进行. 一轮包含: 以上一轮的权重为起点训练设计条件策略, 冻结策略, 搜索设计. 用 $`k`$ 表示轮次, $`d`$ 表示设计向量, $`s`$ 表示结构变量, $`\theta`$ 表示 controller 参数, $`m(s)`$ 表示由结构得到的质量与惯量:
 
 ```math
 \begin{aligned}
-\theta^*(a,x) &= \arg\min_{\theta} L_{\mathrm{RL}}(a,x,\theta) \\
-x^*(a) &= \arg\min_{x} L_{\mathrm{design}}\big(a,x,\theta^*(a,x)\big) \\
-F(a) &= L_{\mathrm{task}}\big(a,x^*(a),\theta^*(a,x^*(a))\big)
+\theta_u^{(k)} &= \arg\min_{\theta}\ \mathbb{E}_{d\sim\mathcal{D}}\, L_{\mathrm{RL}}\big(d,\theta\big), \quad \theta \text{ 以 } \theta_u^{(k-1)} \text{ 为起点} \\
+s^*(d) &= \arg\min_{s}\ \mathrm{mass}(s) \quad \text{s.t.}\quad g_{\mathrm{FEM}}\big(s;\ \mathrm{loads}(d, m(s), \theta_u^{(k)})\big)\le 0 \\
+F^{(k)}(d) &= L_{\mathrm{task}}\big(d,\ m(s^*(d)),\ \pi_{\theta_u^{(k)}}(\cdot\mid\cdot,d)\big) \\
+d^{(k)} &= \arg\min_{d\in\mathcal{D}}\ F^{(k)}(d) \quad \text{s.t.}\quad c(d)\ge 0
 \end{aligned}
 ```
 
-中层要满足 FEM 强度等约束. 外层需要的是 $`dF/da`$: 改变执行器后, 让结构和控制器适应它, 最终任务表现会怎样变化. 外层直接优化 component list 的选择权重, 用连续松弛让执行器选型参与求导. 假设每个关节 $`j`$ 有 $`K`$ 个候选执行器, 为它们设置可训练参数 $`\alpha_{j,k}`$:
+- Motion prior 是上一轮的策略: $`\theta_u^{(k)}`$ 的训练以 $`\theta_u^{(k-1)}`$ 为初始化, 以提高 RL 的收敛速度与 sampling efficiency. 第零轮没有上一轮, 从零训练, 这一轮最慢.
+- 每一轮都从整个设计域 $`\mathcal{D}`$ 采样设计. 继承的只有权重, 采样范围不随上一轮的搜索结果收窄.
+- $`\pi_{\theta_u^{(k)}}(a\mid s,d)`$ 的输入包含设计参数, 它是每个设计各自最优 controller $`\theta^*(d)`$ 的摊销近似. 改变设计后 controller 的适应, 由策略对输入 $`d`$ 的依赖承担.
+- $`s^*(d)`$ 是载荷回路的不动点: 载荷决定结构, 结构决定质量与惯量, 质量与惯量又改变载荷.
+- $`L_{\mathrm{task}}`$ 是一套硬件在 3K 任务上的聚合目标, 取所有任务的平均: $`L_{\mathrm{task}}=\frac{1}{N}\sum_{i=1}^{N} L_i`$. $`L_i`$ 只衡量第 $`i`$ 个任务是否成功; 能耗不进入 $`F(d)`$.
+- $`c(d)\ge 0`$ 是设计约束: 部件不干涉, 部件位于躯干范围内, 型号属于 Actuator List.
 
+设计层由 AI coding agent 驱动: review 已评价候选的结果, 判定下一组 searching candidates. 一轮之内策略冻结, 随机化抽样固定, $`F^{(k)}(d)`$ 对连续变量是确定性函数, 需要梯度时可按 Dinev 的做法取有限差分: 每个连续分量扰动一次, 重跑载荷回路, 共 $`\dim(d_{\mathrm{cont}})+1`$ 次评价, 可并行.
 
-```text
-外层更新 actuator 选择参数 α
-    ↓ actuator parametric model
-松弛后的执行器物理模型
-    ↓
-中层优化 geometry / material
-    ↓
-内层训练 controller
-    ↓
-任务表现 + FEM 约束
-    ↓
-梯度穿过内部优化, 更新 α
-```
+最后一轮选定 $`d^*`$ 后, 固定设计, 以最后一轮的策略为起点, 针对该设计训练 controller 并验证. 搜索期间的评价来自跨设计共享的策略, 它对各候选设计的覆盖程度会影响排序.
 
-连续松弛希望可以解决"候选选择"这个离散节点, 但设计上讲, 也会keep eye open to AI coding driven iteration: 由AI harness review 中层优化的结果, 判定外层searching candidates. MuJoCo, FEM, snapshot选择以及内部训练更新的求导路径, 仍需要接通, 才能得到外层梯度. 取:
+### 2.3 Decisions
 
-```math
-k_j^*=\arg\max_k p_{j,k}
-```
+以下决定来自[综述](docs/reference/机器人设计参数与运动轨迹协同优化综述.md)的合并冲突表, 编号沿用该表. 2.1 与 2.2 已体现的决定 (#1–#7, #11–#14, #18–#20) 不在此重复.
 
-得到实际采购型号. 最终离散化后, 需要重新优化结构, 训练控制器并验证, 优化过程中使用的混合执行器可能没有对应实物. 用连续权重搜索执行器组合, 让经过结构优化和控制训练后的任务表现决定选型.
+| # | 项 | 决定 |
+| --- | --- | --- |
+| 8, 9 | Reward | Reward 是独立的: 只由 task 定义, 与设计目标, 设计变量无关. 不为设计评价而增删奖励项. |
+| 10 | 能耗 | 能耗不进入设计评价. 设计评价只看任务成功. |
+| — | 力矩限制 | 仿真中对每个执行器同时执行两条限制. 瞬时力矩不超过该型号的峰值扭矩. 持续力矩由热模型判定: 归一化绕组温升 $`\vartheta`$ 满足 $`t_{\mathrm{th}}\,\dot\vartheta=(\tau/\tau_{\mathrm{rated}})^2-\vartheta`$, 要求 $`\vartheta\le 1`$. $`\vartheta=1`$ 对应以额定扭矩长期运行时的稳态温升, 因此稳态增益由额定扭矩确定, 每个型号只需再补一个热时间常数 $`t_{\mathrm{th}}`$. 峰值与额定扭矩取自 [joint list](vendor/components/joint/lists.md); $`t_{\mathrm{th}}`$ 厂家页面未公布, joint list 须补这一列, 取得之前热模型无法运行. 并联弹簧与凹轮替电机分担力矩, 它们对任务成功的作用经由这两条限制进入评价. |
+| 15 | 候选评价 | 设计选择阶段做 domain randomization. 所有候选共用同一组随机化抽样, 每个候选在这组抽样上多次 rollout 取平均. |
+| 16 | 部署 | 部署不在设计范围内. 涉及时取 student 策略: 不读取设计参数, 由历史观测推断. |
+| 17 | 弹簧补偿 | 由策略自行学习, 弹簧与凹轮参数作为策略输入. 不加解析前馈. |
+| 21 | Controller 规模 | 4 × 128 MLP. |
+| 22 | 搜索中的保留策略 | 精英保留. 带入下一轮的精英在新一轮的策略下重新评价, 不沿用旧分数. 所有评价过的候选留档, 作为搜索的数据. |
+| 23 | 复现 | 取用某篇论文的方法之前, 先把它移植到 MuJoCo, 复现并验证其结果, 再并入本流程. |
