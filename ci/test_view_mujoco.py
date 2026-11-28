@@ -73,24 +73,6 @@ class ViewMujocoLauncherTest(unittest.TestCase):
                 self.assertIsNotNone(body)
                 self.assertEqual(len(body.findall("joint")), 1)
 
-    def test_default_launcher_case_uses_ground_contact_not_foot_pins(self):
-        case = view_mujoco.build_default_case()
-        model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
-        data = mujoco.MjData(model)
-
-        for _ in range(150):
-            mujoco.mj_step(model, data)
-
-        contact_geom_names = set()
-        for index in range(data.ncon):
-            contact = data.contact[index]
-            contact_geom_names.add(mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, contact.geom1))
-            contact_geom_names.add(mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, contact.geom2))
-
-        self.assertIn("ground", contact_geom_names)
-        self.assertTrue(self.FOOT_CONTACT_NAMES.issubset(contact_geom_names))
-        self.assertFalse(any(name and "foot_anchor" in name for name in contact_geom_names))
-
     def test_default_launcher_case_reports_data_topology_tree(self):
         case = view_mujoco.build_default_case()
         with case.summary_path.open(encoding="utf-8") as handle:

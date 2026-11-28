@@ -27,6 +27,7 @@ class MujocoMujocoContactTest(unittest.TestCase):
             REPO_ROOT / "vendor/components/material/lists.md",
             REPO_ROOT / "vendor/components/joint/lists.md",
             REPO_ROOT / "vendor/components/battery/lists.md",
+            **description.catalog_selection(),
         )
         return description, catalog
 

@@ -2182,7 +2182,7 @@ def run_viewer(args: argparse.Namespace) -> None:
     small_font = pygame.font.SysFont("Menlo,Consolas,monospace", 20)
 
     description = load_dog_description(args.config)
-    base_catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries)
+    base_catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries, **description.catalog_selection())
     tuning_overlay = build_tuning_overlay(description)
     material_overlay = build_material_overlay(base_catalog)
     ik_overlay = build_ik_overlay()

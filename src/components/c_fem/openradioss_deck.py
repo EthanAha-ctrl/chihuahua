@@ -461,7 +461,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Iterable[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     description = load_dog_description(args.description)
-    catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries)
+    catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries, **description.catalog_selection())
     source_model = rods.build_basic_motion_model(
         description,
         catalog,

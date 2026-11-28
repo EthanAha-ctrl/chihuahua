@@ -15,6 +15,7 @@ class FemOpenRadiossPeriodicMotionTest(unittest.TestCase):
             REPO_ROOT / "vendor/components/material/lists.md",
             REPO_ROOT / "vendor/components/joint/lists.md",
             REPO_ROOT / "vendor/components/battery/lists.md",
+            **description.catalog_selection(),
         )
         case = periodic_motion.build_periodic_motion_case(
             description,

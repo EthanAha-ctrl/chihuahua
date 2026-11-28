@@ -80,12 +80,36 @@ class ViewerDescription:
 
 
 @dataclass
+class BuildDescription:
+    """What this body is built from: selections into the vendor component lists."""
+
+    structural_material: str
+    elastomer_material: str
+    actuators: dict[str, str]
+    battery_name: str
+    battery_mount: Mapping[str, Any]
+    electronics_mounts: Mapping[str, Mapping[str, Any]]
+
+
+@dataclass
 class DogDescription:
     name: str
     geometry: GeometryDescription
     viewer: ViewerDescription
     joint_ranges: dict[str, JointRange]
     sources: Mapping[str, Any]
+    build: BuildDescription
+
+    def catalog_selection(self) -> dict[str, Any]:
+        """Keyword arguments that select this body's parts in mass_model.load_catalog."""
+        return {
+            "structural_material": self.build.structural_material,
+            "elastomer_material": self.build.elastomer_material,
+            "actuator_assignments": dict(self.build.actuators),
+            "battery_name": self.build.battery_name,
+            "battery_mount": self.build.battery_mount,
+            "electronics_mounts": self.build.electronics_mounts,
+        }
 
 
 def _mapping(value: Any, label: str) -> Mapping[str, Any]:
@@ -280,6 +304,32 @@ def _load_joint_ranges(data: Mapping[str, Any]) -> dict[str, JointRange]:
     return loaded
 
 
+def _required_string(parent: Mapping[str, Any], key: str, label: str) -> str:
+    value = parent.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label}.{key} is required and must be a non-empty string")
+    return value.strip()
+
+
+def _load_build(data: Mapping[str, Any]) -> BuildDescription:
+    build = _required_mapping(data, "build", "description")
+    actuators = _required_mapping(build, "actuators", "build")
+    battery = _required_mapping(build, "battery", "build")
+    electronics = _required_mapping(build, "electronics", "build")
+    _required_mapping(battery, "placement_m", "build.battery")
+    for name, item in electronics.items():
+        _required_mapping(_mapping(item, f"build.electronics.{name}"), "placement_m", f"build.electronics.{name}")
+    return BuildDescription(
+        structural_material=_required_string(build, "structural_material", "build"),
+        elastomer_material=_required_string(build, "elastomer_material", "build"),
+        actuators={str(joint): _required_string(actuators, joint, "build.actuators") for joint in actuators},
+        battery_name=_required_string(battery, "name", "build.battery"),
+        battery_mount={"mount_frame": _required_string(battery, "mount_frame", "build.battery"),
+                       "placement_m": battery["placement_m"]},
+        electronics_mounts={str(name): item for name, item in electronics.items()},
+    )
+
+
 def load_dog_description(path: Path = DEFAULT_DESCRIPTION_PATH) -> DogDescription:
     path = Path(path)
     raw = read_configuration(path)
@@ -293,6 +343,7 @@ def load_dog_description(path: Path = DEFAULT_DESCRIPTION_PATH) -> DogDescriptio
         viewer=_load_viewer(data),
         joint_ranges=_load_joint_ranges(data),
         sources=sources,
+        build=_load_build(data),
     )
 
 

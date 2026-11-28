@@ -16,6 +16,7 @@ class FemOpenRadiossDeckTest(unittest.TestCase):
             REPO_ROOT / "vendor/components/material/lists.md",
             REPO_ROOT / "vendor/components/joint/lists.md",
             REPO_ROOT / "vendor/components/battery/lists.md",
+            **description.catalog_selection(),
         )
         source = rod_model.build_basic_motion_model(description, catalog, "deck_test", 0.0, 0.0)
         rods = rod_model.build_whole_body_rod_model(source)

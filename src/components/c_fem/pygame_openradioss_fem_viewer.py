@@ -633,7 +633,7 @@ def load_case(args: argparse.Namespace) -> fem.PeriodicMotionCase:
     timing = summary.get("timing", {})
     counts = summary.get("counts", {})
     description = load_dog_description(args.description)
-    catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries)
+    catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries, **description.catalog_selection())
     return fem.build_periodic_motion_case(
         description,
         catalog,

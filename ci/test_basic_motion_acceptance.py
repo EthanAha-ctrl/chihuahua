@@ -123,6 +123,7 @@ class BasicMotionAcceptanceTest(unittest.TestCase):
             REPO_ROOT / "vendor/components/material/lists.md",
             REPO_ROOT / "vendor/components/joint/lists.md",
             REPO_ROOT / "vendor/components/battery/lists.md",
+            **description.catalog_selection(),
         )
         assumptions = mass_model.BasicMotionAssumptions()
         model = mass_model.build_mass_model(
@@ -146,19 +147,20 @@ class BasicMotionAcceptanceTest(unittest.TestCase):
         self.assertIn("head_claw", torque_joints)
 
     def test_payload_mount_frames_are_explicit_and_valid(self):
-        data = mass_model.configuration_mapping(REPO_ROOT / "vendor/components/battery/lists.md", "batteries")
+        description = mass_model.load_dog_description(REPO_ROOT / "vendor/reference/urdf/chihuahua/lists.md")
+        build = description.build
 
-        for group_name in ("batteries", "electronics"):
-            group = mass_model.required_mapping(data, group_name, "batteries")
-            for name, raw_item in group.items():
-                item = mass_model.as_mapping(raw_item, f"{group_name}.{name}")
-                self.assertIn("mount_frame", item, f"{group_name}.{name}")
-                self.assertIn(item["mount_frame"], VALID_MOUNT_FRAMES)
+        self.assertIn(build.battery_mount["mount_frame"], VALID_MOUNT_FRAMES)
+        self.assertTrue(build.electronics_mounts)
+        for name, mount in build.electronics_mounts.items():
+            self.assertIn("mount_frame", mount, f"electronics.{name}")
+            self.assertIn(mount["mount_frame"], VALID_MOUNT_FRAMES)
 
         catalog = mass_model.load_catalog(
             REPO_ROOT / "vendor/components/material/lists.md",
             REPO_ROOT / "vendor/components/joint/lists.md",
             REPO_ROOT / "vendor/components/battery/lists.md",
+            **description.catalog_selection(),
         )
         self.assertIn(catalog.battery.mount_frame, VALID_MOUNT_FRAMES)
         for item in catalog.electronics:

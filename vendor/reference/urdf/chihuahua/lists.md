@@ -98,3 +98,35 @@
 | joint_ranges_deg.head_claw.amp_deg | 18.0 | number |
 | joint_ranges_deg.head_claw.min_deg | -22.0 | number |
 | joint_ranges_deg.head_claw.max_deg | 28.0 | number |
+| build.structural_material | pla_plus | string |
+| build.elastomer_material | tpu_95a | string |
+| build.actuators.waist_yaw | CubeMars AKE40-6 | string |
+| build.actuators.waist_pitch | CubeMars AKE40-6 | string |
+| build.actuators.hip_ab | CubeMars AKE40-6 | string |
+| build.actuators.hip_pitch | CubeMars AKE40-6 | string |
+| build.actuators.knee_bend | CubeMars AKE40-6 | string |
+| build.actuators.toe_bend | CubeMars AKE40-6 | string |
+| build.actuators.neck_yaw | CubeMars AKE40-6 | string |
+| build.actuators.neck_pitch | CubeMars AKE40-6 | string |
+| build.actuators.head_claw | CubeMars AKE40-6 | string |
+| build.battery.name | lipo_3s_1500mah | string |
+| build.battery.mount_frame | waist | string |
+| build.battery.placement_m.x | 0.01 | number |
+| build.battery.placement_m.y | 0.0 | number |
+| build.battery.placement_m.z | 0.205 | number |
+| build.electronics.controller.mount_frame | front | string |
+| build.electronics.controller.placement_m.x | 0.085 | number |
+| build.electronics.controller.placement_m.y | 0.0 | number |
+| build.electronics.controller.placement_m.z | 0.245 | number |
+| build.electronics.power_distribution.mount_frame | rear | string |
+| build.electronics.power_distribution.placement_m.x | -0.03 | number |
+| build.electronics.power_distribution.placement_m.y | 0.0 | number |
+| build.electronics.power_distribution.placement_m.z | 0.235 | number |
+| build.electronics.wire_harness.mount_frame | waist | string |
+| build.electronics.wire_harness.placement_m.x | 0.02 | number |
+| build.electronics.wire_harness.placement_m.y | 0.0 | number |
+| build.electronics.wire_harness.placement_m.z | 0.215 | number |
+| build.electronics.connectors.mount_frame | rear | string |
+| build.electronics.connectors.placement_m.x | 0.0 | number |
+| build.electronics.connectors.placement_m.y | 0.0 | number |
+| build.electronics.connectors.placement_m.z | 0.225 | number |

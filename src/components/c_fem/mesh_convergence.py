@@ -69,7 +69,7 @@ def openradioss_env(openradioss_path: Path) -> dict[str, str]:
 
 def build_case(args: argparse.Namespace, element_length_mm: float, run_dir: Path) -> periodic.PeriodicMotionCase:
     description = load_dog_description(args.description)
-    catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries)
+    catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries, **description.catalog_selection())
     case = periodic.build_periodic_motion_case(
         description,
         catalog,

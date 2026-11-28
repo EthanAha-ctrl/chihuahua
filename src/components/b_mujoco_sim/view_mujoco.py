@@ -21,6 +21,7 @@ def build_default_case() -> mujoco.MujocoCase:
         basic_motion.DEFAULT_MATERIALS_PATH,
         basic_motion.DEFAULT_ACTUATORS_PATH,
         basic_motion.DEFAULT_BATTERIES_PATH,
+        **description.catalog_selection(),
     )
     return mujoco.build_mujoco_case(
         description,

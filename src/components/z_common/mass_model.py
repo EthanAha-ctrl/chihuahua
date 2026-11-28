@@ -1381,7 +1381,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     description = load_dog_description(args.config)
-    catalog = load_catalog(args.materials, args.actuators, args.batteries)
+    catalog = load_catalog(args.materials, args.actuators, args.batteries, **description.catalog_selection())
     assumptions = BasicMotionAssumptions()
 
     neutral_model: MassModel | None = None
