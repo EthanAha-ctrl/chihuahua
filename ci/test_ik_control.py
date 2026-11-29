@@ -135,6 +135,29 @@ class IkIKControlTest(unittest.TestCase):
             # In the body frame the feet are back where they started.
             np.testing.assert_allclose(last.ik_solutions[leg].target_m, first.ik_solutions[leg].target_m, atol=1e-9)
 
+    def test_front_and_rear_actuators_meeting_makes_a_frame_infeasible(self):
+        description, catalog = self.load_inputs()
+        geometry = mass_model.robot_geometry(description)
+        targets = ik.build_stand_targets(geometry)
+
+        def frame_with(toward_each_other_m, lift_m):
+            moved = {leg: point.copy() for leg, point in targets.items()}
+            moved["front_left"] += np.array([-toward_each_other_m, 0.0, lift_m])
+            moved["rear_left"] += np.array([toward_each_other_m, 0.0, lift_m])
+            return ik.build_trajectory_frame(
+                description, catalog, 0, 0.0, "stand", 0.0, 0.0, moved, tuple(mass_model.LEG_ORDER), {},
+                min_torque_margin=1.0, min_joint_limit_margin_deg=1.0, ik_tolerance_m=1e-4,
+            )
+
+        stand = frame_with(0.0, 0.0)
+        self.assertGreater(stand.safety.front_rear_actuator_clearance_m, 0.05)
+        self.assertNotIn("actuator_interference", stand.safety.failure_reasons)
+        # Front foot far back and rear foot far forward, both lifted: the legs on that side cross.
+        crossed = frame_with(0.18, 0.12)
+        self.assertLess(crossed.safety.front_rear_actuator_clearance_m, 0.0)
+        self.assertIn("actuator_interference", crossed.safety.failure_reasons)
+        self.assertFalse(crossed.safety.safe_to_execute)
+
     def test_crawl_step_marks_unsupported_frames_unsafe(self):
         description, catalog = self.load_inputs()
         # Lifting a leg without shifting the body leaves a support triangle bounded by one body

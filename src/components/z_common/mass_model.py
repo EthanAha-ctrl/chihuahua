@@ -373,11 +373,12 @@ def load_actuators(
                                    continuous_torque_nm=continuous, max_torque_nm=peak, properties=item)
     if assignments is None:
         raise ValueError(f"{path}: actuator assignments are required from the caller")
-    required_joints = {"waist_yaw", "waist_pitch", "hip_ab", "hip_pitch", "knee_bend",
-                       "toe_bend", "neck_yaw", "neck_pitch", "head_claw"}
-    missing = required_joints - assignments.keys()
+    missing = set(ACTUATOR_SLOTS) - assignments.keys()
     if missing:
         raise ValueError(f"{path}: missing actuator assignments: {', '.join(sorted(missing))}")
+    unknown = assignments.keys() - set(ACTUATOR_SLOTS)
+    if unknown:
+        raise ValueError(f"{path}: unknown actuator slots: {', '.join(sorted(unknown))}")
     for joint, name in assignments.items():
         if name not in actuators:
             raise ValueError(f"{path}: assignment {joint!r} references unknown actuator {name!r}")
@@ -703,8 +704,8 @@ def add_actuator_element(
     leg: str | None = None,
     distal_level: int | None = None,
 ) -> None:
-    actuator_name = catalog.actuator_assignments[joint_type]
-    actuator = catalog.actuators[actuator_name]
+    actuator = actuator_for_joint(catalog, joint_type if leg is None else f"{leg}_{joint_type}")
+    actuator_name = actuator.name
     total_mass = actuator.mass_kg + actuator.driver_mass_kg
     elements.append(
         MassElement(
@@ -771,63 +772,105 @@ def actuator_placements(
     draws the envelope at the same place.
     """
     mounts = catalog.actuator_mounts
-    for name in ("knee_along_thigh", "toe_along_shank", "neck_pitch_along_neck"):
+    for name in ("knee_along_thigh", "toe_along_shank"):
         if not 0.0 <= mounts[name] <= 1.0:
             raise ValueError(f"actuator_mounts.{name} must be between 0 and 1")
-    if mounts["hip_ab_gap_m"] < 0.0:
-        raise ValueError("actuator_mounts.hip_ab_gap_m must be >= 0")
+    if mounts["clearance_m"] < 0.0:
+        raise ValueError("actuator_mounts.clearance_m must be >= 0")
     up = np.array([0.0, 0.0, 1.0])
     rear_left = np.array([0.0, 1.0, 0.0])
     result: dict[str, ActuatorPlacement] = {}
 
-    def spec(joint_type: str) -> tuple[str, tuple[float, ...]]:
-        return actuator_envelope_size(catalog.actuators[catalog.actuator_assignments[joint_type]])
+    def spec(joint: str) -> tuple[str, tuple[float, ...]]:
+        return actuator_envelope_size(actuator_for_joint(catalog, joint))
 
     def place(joint: str, joint_type: str, center: np.ndarray, long_axis: np.ndarray, side_axis: np.ndarray) -> None:
-        shape, size = spec(joint_type)
+        shape, size = spec(joint)
         result[joint] = ActuatorPlacement(joint, joint_type, shape, size, np.array(center, dtype=float),
                                           normalized(long_axis), normalized(side_axis))
 
-    def place_on_link(joint: str, joint_type: str, center: np.ndarray, along: np.ndarray, across: np.ndarray) -> None:
-        """A box lies along the link; a disc-shaped actuator sits flat against it, axis across."""
-        shape, _size = spec(joint_type)
+    gap = mounts["clearance_m"]
+
+    def place_on_link(joint: str, joint_type: str, center: np.ndarray, along: np.ndarray, outward: np.ndarray) -> None:
+        """A box lies along the link, centred on it. A disc-shaped actuator sits flat against the
+        outer side of the link, axis across: its inner face is on the leg plane, so the discs of
+        a left and a right leg keep the full hip spacing between them."""
+        shape, size = spec(joint)
         if shape == "cylinder":
-            place(joint, joint_type, center, across, along)
+            place(joint, joint_type, center + outward * (0.5 * size[1]), outward, along)
         else:
-            place(joint, joint_type, center, along, across)
+            place(joint, joint_type, center, along, outward)
 
     place("waist_yaw", "waist_yaw", pose.yaw_joint, up, rear_left)
     place("waist_pitch", "waist_pitch", pose.pitch_joint, pose.front_left, pose.front_forward)
-    pitch_shape, pitch_size = spec("hip_pitch")
-    ab_shape, ab_size = spec("hip_ab")
     for leg in LEG_ORDER:
+        # Front and rear legs may carry different actuators.
+        pitch_shape, pitch_size = spec(f"{leg}_hip_pitch")
+        ab_shape, ab_size = spec(f"{leg}_hip_ab")
         chain = legs[leg]
         forward, outward, _down = pose.bases[leg]
         toward_waist = -forward if leg.startswith("front") else forward
         place(f"{leg}_hip_pitch", "hip_pitch",
               chain.hip + outward * envelope_half_extent_m(pitch_shape, pitch_size, False), outward, forward)
-        clearance = (envelope_half_extent_m(pitch_shape, pitch_size, True)
-                     + envelope_half_extent_m(ab_shape, ab_size, False) + mounts["hip_ab_gap_m"])
-        place(f"{leg}_hip_ab", "hip_ab", chain.hip + toward_waist * clearance, toward_waist, outward)
+        # Inside the trunk, wholly inboard of the leg plane (half a clearance from it, which
+        # leaves the rest of the hip spacing between the left and the right one), and far enough
+        # toward the waist to stay clear of the hip pitch actuator however the leg is abducted.
+        if ab_shape != "box":
+            raise ValueError("the hip abduction actuator is expected to have a box envelope")
+        place(f"{leg}_hip_ab", "hip_ab",
+              chain.hip
+              + toward_waist * (envelope_half_extent_m(pitch_shape, pitch_size, True) + gap + 0.5 * ab_size[0])
+              - outward * (0.5 * ab_size[1] + 0.5 * gap),
+              toward_waist, outward)
         place_on_link(f"{leg}_knee_bend", "knee_bend",
                       chain.hip + (chain.knee - chain.hip) * mounts["knee_along_thigh"], chain.knee - chain.hip, outward)
         place_on_link(f"{leg}_toe_bend", "toe_bend",
                       chain.knee + (chain.toe_joint - chain.knee) * mounts["toe_along_shank"],
                       chain.toe_joint - chain.knee, outward)
+    # The front trunk is stacked at the neck base, on the centre line: the head claw actuator
+    # below the hip abduction actuators, the neck yaw actuator above them, both fixed to the
+    # trunk; the neck pitch actuator rides on the yaw link, on the yaw axis above the stack, so it
+    # turns in place and sweeps nothing.
     yaw_shape, yaw_size = spec("neck_yaw")
     claw_shape, claw_size = spec("head_claw")
-    if claw_shape != "box" or yaw_shape != "box":
-        raise ValueError("head claw placement expects box envelopes for the head_claw and neck_yaw actuators")
-    place("neck_yaw", "neck_yaw", head.neck_origin - pose.front_forward * (0.5 * yaw_size[0]),
+    pitch_shape, pitch_size = spec("neck_pitch")
+    front_ab_shape, front_ab_size = spec("front_left_hip_ab")
+    if {claw_shape, yaw_shape, pitch_shape, front_ab_shape} != {"box"}:
+        raise ValueError("the front trunk stack expects box envelopes for the head_claw, neck_yaw, "
+                         "neck_pitch and front hip_ab actuators")
+    yaw_centre_up = 0.5 * front_ab_size[2] + gap + 0.5 * yaw_size[2]
+    place("neck_yaw", "neck_yaw",
+          head.neck_origin - pose.front_forward * (0.5 * yaw_size[0]) + pose.front_up * yaw_centre_up,
           pose.front_forward, pose.front_left)
-    place_on_link("neck_pitch", "neck_pitch",
-                  head.neck_origin + (head.hinge - head.neck_origin) * mounts["neck_pitch_along_neck"],
-                  head.hinge - head.neck_origin, pose.front_left)
+    place("neck_pitch", "neck_pitch",
+          head.neck_origin + pose.front_up * (yaw_centre_up + 0.5 * yaw_size[2] + gap + 0.5 * pitch_size[2]),
+          pose.front_forward, pose.front_left)
     place("head_claw", "head_claw",
           head.neck_origin - pose.front_forward * (0.5 * claw_size[0])
-          - pose.front_up * (0.5 * yaw_size[2] + 0.5 * claw_size[2]),
+          - pose.front_up * (0.5 * front_ab_size[2] + gap + 0.5 * claw_size[2]),
           pose.front_forward, pose.front_left)
     return result
+
+
+def front_rear_actuator_clearance_m(placements: Mapping[str, ActuatorPlacement]) -> float:
+    """Smallest gap between an actuator on a front leg and one on the rear leg of the same side.
+
+    These are the envelopes that joint limits alone cannot keep apart: a front leg swung back
+    meets a rear leg swung forward. Each envelope is taken as its bounding sphere, so the gap is
+    on the safe side by a few millimetres. Negative means they may overlap.
+    """
+    def radius(placement: ActuatorPlacement) -> float:
+        return 0.5 * math.sqrt(sum(value * value for value in placement.size_m))
+
+    smallest = math.inf
+    for side in ("left", "right"):
+        for front_joint in ("knee_bend", "toe_bend"):
+            for rear_joint in ("knee_bend", "toe_bend"):
+                front = placements[f"front_{side}_{front_joint}"]
+                rear = placements[f"rear_{side}_{rear_joint}"]
+                gap = float(np.linalg.norm(front.center_m - rear.center_m)) - radius(front) - radius(rear)
+                smallest = min(smallest, gap)
+    return smallest
 
 
 def mounted_payload_position(
@@ -1121,9 +1164,25 @@ def joint_type_for_name(joint: str) -> str:
     raise ValueError(f"Cannot infer joint type for {joint}")
 
 
-def actuator_for_joint(catalog: PhysicalCatalog, joint: str) -> Actuator:
+# One actuator model is chosen per slot. Left and right legs are the same; front and rear need not be.
+ACTUATOR_SLOTS = (
+    "waist_yaw", "waist_pitch",
+    "front_hip_ab", "front_hip_pitch", "front_knee_bend", "front_toe_bend",
+    "rear_hip_ab", "rear_hip_pitch", "rear_knee_bend", "rear_toe_bend",
+    "neck_yaw", "neck_pitch", "head_claw",
+)
+
+
+def actuator_slot_for_joint(joint: str) -> str:
+    """The selection slot of a joint: `front_left_knee_bend` -> `front_knee_bend`, `waist_yaw` -> `waist_yaw`."""
     joint_type = joint_type_for_name(joint)
-    return catalog.actuators[catalog.actuator_assignments[joint_type]]
+    if joint_type == joint:
+        return joint
+    return f"{'front' if joint.startswith('front') else 'rear'}_{joint_type}"
+
+
+def actuator_for_joint(catalog: PhysicalCatalog, joint: str) -> Actuator:
+    return catalog.actuators[catalog.actuator_assignments[actuator_slot_for_joint(joint)]]
 
 
 def margin(limit: float, required: float) -> float | None:
@@ -1262,8 +1321,8 @@ def estimate_torques(
     claw_names = {"upper_claw_jaw", "lower_claw_jaw"}
     raw["neck_yaw"] = (
         inertia_torque(
-            # The neck yaw actuator's body turns with the neck; it sits behind the yaw axis.
-            named_elements(model, head_names | {"neck_yaw_actuator"}),
+            # The neck pitch actuator rides on the yaw link, on the yaw axis.
+            named_elements(model, head_names | {"neck_pitch_actuator"}),
             model.head.neck_origin,
             model.pose.front_up,
             assumptions.neck_angular_accel_rad_s2,

@@ -47,6 +47,8 @@ class ControlSafetyReport:
     support_polygon_margin_m: float
     safe_to_execute: bool
     failure_reasons: tuple[str, ...]
+    # Gap between front-leg and rear-leg actuators on the same side (bounding spheres).
+    front_rear_actuator_clearance_m: float = math.inf
 
 
 @dataclass(frozen=True)
@@ -370,6 +372,7 @@ def evaluate_safety(
     min_torque_margin: float,
     min_joint_limit_margin_deg: float,
     ik_tolerance_m: float,
+    front_rear_actuator_clearance_m: float = math.inf,
 ) -> ControlSafetyReport:
     finite_rows = [row for row in torque_rows if row.continuous_margin is not None]
     worst_margin = min(finite_rows, key=lambda row: row.continuous_margin or math.inf)
@@ -400,6 +403,8 @@ def evaluate_safety(
         reasons.append("joint_limit_margin")
     if not math.isfinite(support_margin) or support_margin < 0.0:
         reasons.append("support_polygon")
+    if front_rear_actuator_clearance_m < 0.0:
+        reasons.append("actuator_interference")
 
     return ControlSafetyReport(
         max_ik_residual_m=max_residual,
@@ -409,6 +414,7 @@ def evaluate_safety(
         support_polygon_margin_m=float(support_margin),
         safe_to_execute=not reasons,
         failure_reasons=tuple(reasons),
+        front_rear_actuator_clearance_m=float(front_rear_actuator_clearance_m),
     )
 
 
@@ -716,6 +722,8 @@ def build_trajectory_frame(
         min_torque_margin,
         min_joint_limit_margin_deg,
         ik_tolerance_m,
+        basic_motion.front_rear_actuator_clearance_m(
+            basic_motion.actuator_placements(catalog, pose, model.legs, head)),
     )
     return TrajectoryFrame(
         frame_index=frame_index,

@@ -54,7 +54,6 @@ def build_default_case(cable_speedup: float = 1.0) -> mujoco.MujocoCase:
         friction_coeff=mujoco.DEFAULT_FOOT_FRICTION,
         run_mujoco=False,
         mujoco_duration_s=0.02,
-        viewer_safe=True,
     )
 
 
@@ -185,6 +184,42 @@ def run_jump(mjcf_path: Path, crouch_drop_m: float, gif_path: Path, full_stroke:
     return result
 
 
+def export_motion_loads(mjcf_path: Path, out_dir: Path) -> dict[str, mujoco.PeakLoadRecorder]:
+    """Simulate standing, both walks and the jump, and write their peak loads for the structure."""
+    import mujoco as mj
+
+    description = load_dog_description(DEFAULT_DESCRIPTION_PATH)
+    recorders = {name: mujoco.PeakLoadRecorder() for name in ("stand", "crawl_walk", "trot_walk", "jump")}
+    model = mj.MjModel.from_xml_path(str(mjcf_path))
+    data = mj.MjData(model)
+    hold = mujoco.StandingHold(model, data)
+    while data.time < 2.0:
+        hold.apply(model, data)
+        mj.mj_step(model, data)
+        if data.time >= 1.0:  # after the body has settled
+            recorders["stand"](model, data)
+    weight_n = float(model.body_mass.sum()) * mujoco.GRAVITY_M_S2
+    mujoco.simulate_trajectory(mjcf_path, build_default_walk(2, "crawl").frames, on_step=recorders["crawl_walk"])
+    mujoco.simulate_trajectory(mjcf_path, build_default_walk(4, "trot").frames, on_step=recorders["trot_walk"])
+    mujoco.simulate_jump(mjcf_path, description, JUMP_CROUCH_DROP_M, on_step=recorders["jump"])
+    mujoco.write_motion_loads(recorders, weight_n, out_dir / "motion_foot_loadcases.csv",
+                              out_dir / "motion_actuator_loads.csv")
+    return recorders
+
+
+def print_interference(mjcf_path: Path, poses: int) -> mujoco.InterferenceSweep:
+    """Sweep the joint ranges for actuator envelopes that run into each other and print the pairs."""
+    sweep = mujoco.sweep_actuator_interference(mjcf_path, poses=poses)
+    print(f"stance pose: {len(sweep.stance_pairs)} interfering pairs")
+    for pair in sweep.stance_pairs:
+        print(f"  {pair.max_depth_m * 1000:6.1f} mm  {pair.first} x {pair.second}")
+    print(f"{sweep.poses} random poses inside the joint limits: {len(sweep.pairs)} interfering pairs")
+    print("  deepest overlap, share of poses, pair")
+    for pair in sweep.pairs:
+        print(f"  {pair.max_depth_m * 1000:6.1f} mm  {pair.pose_fraction * 100:5.1f}%  {pair.first} x {pair.second}")
+    return sweep
+
+
 def launch_jump_viewer(mjcf_path: Path, crouch_drop_m: float, full_stroke: bool = False) -> None:
     """Open MuJoCo's GUI and jump on the spot, again and again, printing each jump's height."""
     import mujoco as mj
@@ -255,7 +290,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--full-stroke", action="store_true",
                         help="With --jump: pace every joint to the slowest one so the feet stay planted "
                              "until the legs are straight, instead of sending all joints to extension at once.")
+    parser.add_argument("--loads", action="store_true",
+                        help="No window: simulate standing, both walks and the jump, and write their peak "
+                             "ground reactions and actuator loads for the structural analysis.")
+    parser.add_argument("--interference", action="store_true",
+                        help="No window: sweep the joint ranges for actuator envelopes that collide.")
+    parser.add_argument("--poses", type=int, default=20000, help="With --interference: number of random poses.")
     args = parser.parse_args(argv)
+    if sum((args.jump, args.walk, args.loads, args.interference)) > 1:
+        parser.error("--walk, --jump, --loads and --interference are separate modes; pick one")
+    if args.loads or args.interference:
+        case = build_default_case()
+        if args.interference:
+            print_interference(case.mjcf_path, args.poses)
+            return 0
+        recorders = export_motion_loads(case.mjcf_path, OUT_DIR)
+        for motion, recorder in recorders.items():
+            foot = max(recorder.foot_force_n.values(), key=lambda force: float((force ** 2).sum()))
+            joint, torque = max(recorder.actuator_torque_nm.items(), key=lambda item: item[1])
+            print(f"{motion}: peak ground reaction {float((foot ** 2).sum()) ** 0.5:.1f} N, "
+                  f"peak actuator torque {torque:.2f} N·m ({joint.removesuffix('_motor')})")
+        print(f"wrote {OUT_DIR / 'motion_foot_loadcases.csv'} and {OUT_DIR / 'motion_actuator_loads.csv'}")
+        return 0
     if args.jump and (args.walk or args.no_hold):
         parser.error("--jump cannot be combined with --walk or --no-hold")
     if args.jump:

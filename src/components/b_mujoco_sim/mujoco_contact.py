@@ -123,7 +123,6 @@ class MujocoCase:
     joint_specs: tuple[MujocoJointSpec, ...]
     contact_rows: tuple[ContactLoadRow, ...]
     out_dir: Path
-    viewer_safe: bool
     xml_path: Path
     mjcf_path: Path
     contact_csv_path: Path
@@ -187,10 +186,6 @@ def normalized(vector: np.ndarray) -> np.ndarray:
     return np.array(vector, dtype=float) / norm
 
 
-def actuator_for_joint_type(catalog: basic_motion.PhysicalCatalog, joint_type: str) -> basic_motion.Actuator:
-    return catalog.actuators[catalog.actuator_assignments[joint_type]]
-
-
 def make_joint_spec(
     description: DogDescription,
     catalog: basic_motion.PhysicalCatalog,
@@ -201,7 +196,7 @@ def make_joint_spec(
     current_deg: float = 0.0,
 ) -> MujocoJointSpec:
     spec = description.joint_ranges[joint_type]
-    actuator = actuator_for_joint_type(catalog, joint_type)
+    actuator = basic_motion.actuator_for_joint(catalog, name)
     speed = basic_motion.required_float(actuator.properties, "max_speed_rad_s", f"actuators.{actuator.name}")
     return MujocoJointSpec(
         name=name,
@@ -470,12 +465,6 @@ def build_contact_rows(case: ik.IkCase, friction_coeff: float) -> tuple[ContactL
     return tuple(rows)
 
 
-def root_inertia_diag(model: basic_motion.MassModel) -> np.ndarray:
-    inertia = np.diag(model.inertia_about_com_kg_m2).astype(float)
-    floor = max(model.total_mass_kg, 1.0e-9) * 1.0e-6
-    return np.maximum(inertia, floor)
-
-
 def mass_element_body_name(element: basic_motion.MassElement) -> str:
     if element.leg is not None:
         leg = element.leg
@@ -499,9 +488,9 @@ def mass_element_body_name(element: basic_motion.MassElement) -> str:
         "waist_link_shell": "waist_yaw_body",
         "waist_yaw_actuator": "waist_yaw_body",
         "waist_pitch_actuator": "waist_pitch_body",
-        "neck_yaw_actuator": "neck_yaw_body",
+        "neck_yaw_actuator": "waist_pitch_body",
         "neck_link": "neck_pitch_body",
-        "neck_pitch_actuator": "neck_pitch_body",
+        "neck_pitch_actuator": "neck_yaw_body",
         "head_claw_actuator": "waist_pitch_body",
         "upper_claw_jaw": "head_upper_jaw_body",
         "lower_claw_jaw": "head_lower_jaw_body",
@@ -720,23 +709,6 @@ def rod_geom_specs_for_members(
     return tuple(specs)
 
 
-def add_rod_geoms_for_members(
-    root_body: ET.Element,
-    rod_model: rods.RodModel,
-    include_member: Any,
-    origin_m: np.ndarray | None = None,
-) -> None:
-    emit_mujoco_geom_specs(root_body, rod_geom_specs_for_members(rod_model, include_member, origin_m))
-
-
-def add_rod_geoms(root_body: ET.Element, rod_model: rods.RodModel) -> None:
-    add_rod_geoms_for_members(
-        root_body,
-        rod_model,
-        lambda member: member.group not in {"head", "leg", "toe"},
-    )
-
-
 def leg_chain_body_specs(
     model: basic_motion.MassModel,
     joint_specs: tuple[MujocoJointSpec, ...],
@@ -893,35 +865,6 @@ def leg_chain_body_specs(
     return tuple(body_specs)
 
 
-def add_articulated_leg_chains(
-    root_body: ET.Element,
-    model: basic_motion.MassModel,
-    joint_specs: tuple[MujocoJointSpec, ...],
-    foot_radius_m: float,
-    friction_coeff: float,
-    show_auxiliary_geoms: bool,
-    add_contact_feet: bool,
-    leg_names: Iterable[str] = LEG_ORDER,
-    origin_m: np.ndarray | None = None,
-    mass_assignments: dict[str, tuple[basic_motion.MassElement, ...]] | None = None,
-    body_origins: dict[str, np.ndarray] | None = None,
-) -> tuple[MujocoHingeExport, ...]:
-    topology = MujocoTopologySpec(
-        root_geoms=(),
-        root_children=leg_chain_body_specs(
-            model,
-            joint_specs,
-            foot_radius_m,
-            friction_coeff,
-            show_auxiliary_geoms,
-            add_contact_feet,
-            leg_names,
-            origin_m,
-        ),
-    )
-    return emit_mujoco_topology_spec(root_body, topology, mass_assignments, body_origins)
-
-
 def head_chain_body_specs(
     model: basic_motion.MassModel,
     joint_specs: tuple[MujocoJointSpec, ...],
@@ -1046,64 +989,6 @@ def head_chain_body_specs(
     )
 
 
-def add_articulated_head_chain(
-    root_body: ET.Element,
-    model: basic_motion.MassModel,
-    joint_specs: tuple[MujocoJointSpec, ...],
-    origin_m: np.ndarray | None = None,
-    mass_assignments: dict[str, tuple[basic_motion.MassElement, ...]] | None = None,
-    body_origins: dict[str, np.ndarray] | None = None,
-) -> tuple[MujocoHingeExport, ...]:
-    topology = MujocoTopologySpec(
-        root_geoms=(),
-        root_children=head_chain_body_specs(model, joint_specs, origin_m),
-    )
-    return emit_mujoco_topology_spec(root_body, topology, mass_assignments, body_origins)
-
-
-def add_payload_sites(root_body: ET.Element, rod_model: rods.RodModel, show_auxiliary_geoms: bool) -> None:
-    if not show_auxiliary_geoms:
-        return
-    for mass in rod_model.lumped_masses:
-        if mass.kind not in {"battery", "electronics"}:
-            continue
-        ET.SubElement(
-            root_body,
-            "geom",
-            name=f"payload_{mass.name}",
-            type="sphere",
-            pos=xml_vec(mass.xyz_m),
-            size="0.018",
-            material="payload",
-            contype="0",
-            conaffinity="0",
-        )
-
-def add_joint_stubs(
-    root_body: ET.Element,
-    joint_specs: tuple[MujocoJointSpec, ...],
-    show_auxiliary_geoms: bool,
-    live_driver_names: set[str],
-) -> None:
-    for spec in joint_specs:
-        if spec.name in live_driver_names:
-            continue
-        body = ET.SubElement(root_body, "body", name=f"joint_stub_{spec.name}", pos=xml_vec(spec.position_m))
-        ET.SubElement(body, "inertial", pos="0 0 0", mass="1e-6", diaginertia="1e-9 1e-9 1e-9")
-        add_hinge_joint(body, hinge_export_from_joint(spec))
-        if show_auxiliary_geoms:
-            ET.SubElement(
-                body,
-                "geom",
-                name=f"{spec.name}_joint_marker",
-                type="sphere",
-                size="0.006",
-                material="joint_stub",
-                contype="0",
-                conaffinity="0",
-            )
-
-
 def ensure_xml_section(root: ET.Element, section_name: str) -> ET.Element:
     section = root.find(f"./{section_name}")
     if section is None:
@@ -1203,9 +1088,7 @@ def viewer_exported_joint_specs(joint_specs: tuple[MujocoJointSpec, ...]) -> tup
 
 
 def exported_joint_specs(case: MujocoCase) -> tuple[MujocoJointSpec, ...]:
-    if case.viewer_safe:
-        return viewer_exported_joint_specs(case.joint_specs)
-    return case.joint_specs
+    return viewer_exported_joint_specs(case.joint_specs)
 
 
 def mujoco_xml_tree(
@@ -1217,7 +1100,7 @@ def mujoco_xml_tree(
 ) -> ET.ElementTree:
     first_model = case.ik_case.frames[0].model
     active_joint_specs = exported_joint_specs(case)
-    model_name = "chihuahua_mujoco_viewer_safe" if case.viewer_safe else "chihuahua_mujoco_first_light"
+    model_name = "chihuahua_mujoco"
     root = ET.Element("mujoco", model=model_name)
     ET.SubElement(root, "compiler", angle="degree", coordinate="local", autolimits="true")
     # Each motor carries its actuator's no-load speed (rad/s) as user data, for the torque-speed limit.
@@ -1240,54 +1123,21 @@ def mujoco_xml_tree(
     )
     root_body = ET.SubElement(world, "body", name="robot_free_root", pos="0 0 0")
     ET.SubElement(root_body, "freejoint", name="root_free")
-    mass_assignments = mujoco_body_mass_assignments(first_model) if case.viewer_safe else None
-    body_origins = mujoco_body_origins(first_model) if case.viewer_safe else None
-    if case.viewer_safe:
-        add_body_inertial(root_body, "robot_free_root", mass_assignments, body_origins)
-    else:
-        ET.SubElement(
-            root_body,
-            "inertial",
-            pos=xml_vec(first_model.com_m),
-            mass=xml_float(first_model.total_mass_kg),
-            diaginertia=xml_vec(root_inertia_diag(first_model)),
-        )
-    show_auxiliary_geoms = not case.viewer_safe
-    live_hinges: tuple[MujocoHingeExport, ...] = ()
-    if case.viewer_safe:
-        live_hinges = add_viewer_safe_articulated_body_tree(
-            root_body,
-            case,
-            first_model,
-            active_joint_specs,
-            foot_radius_m,
-            friction_coeff,
-            mass_assignments or {},
-            body_origins or {},
-        )
-    else:
-        add_rod_geoms(root_body, case.rod_model)
-        non_viewer_hinges: list[MujocoHingeExport] = []
-        non_viewer_hinges.extend(
-            add_articulated_leg_chains(
-                root_body,
-                first_model,
-                active_joint_specs,
-                foot_radius_m,
-                friction_coeff,
-                show_auxiliary_geoms=show_auxiliary_geoms,
-                add_contact_feet=True,
-            )
-        )
-        non_viewer_hinges.extend(add_articulated_head_chain(root_body, first_model, active_joint_specs))
-        live_hinges = tuple(non_viewer_hinges)
-        add_payload_sites(root_body, case.rod_model, show_auxiliary_geoms=show_auxiliary_geoms)
-        add_joint_stubs(
-            root_body,
-            case.joint_specs,
-            show_auxiliary_geoms=show_auxiliary_geoms,
-            live_driver_names={hinge.driver_name for hinge in live_hinges},
-        )
+    # One model only: every joint is a live hinge in a full articulated body tree, with the mass
+    # model's elements distributed over the bodies that carry them.
+    mass_assignments = mujoco_body_mass_assignments(first_model)
+    body_origins = mujoco_body_origins(first_model)
+    add_body_inertial(root_body, "robot_free_root", mass_assignments, body_origins)
+    live_hinges = add_viewer_safe_articulated_body_tree(
+        root_body,
+        case,
+        first_model,
+        active_joint_specs,
+        foot_radius_m,
+        friction_coeff,
+        mass_assignments,
+        body_origins,
+    )
     add_joint_follower_equalities(root, live_hinges)
 
     # The control of every motor is the actuator's own torque. Direct-drive joints take it as is.
@@ -1299,7 +1149,7 @@ def mujoco_xml_tree(
         torque_range = f"{xml_float(-spec.max_torque_nm)} {xml_float(spec.max_torque_nm)}"
         joint_type = basic_motion.joint_type_for_name(spec.name)
         cable = catalog.tendons.get(joint_type)
-        source = actuator_for_joint_type(catalog, joint_type)
+        source = basic_motion.actuator_for_joint(catalog, spec.name)
         try:
             no_load_speed = float(source.properties["max_speed_rad_s"])
         except (KeyError, ValueError) as exc:
@@ -1329,8 +1179,7 @@ def mujoco_xml_tree(
         values = description.build.knee_springs[side]
         ET.SubElement(custom, "numeric", name=f"knee_spring_{side}",
                       data=" ".join(xml_float(float(values[name])) for name in KNEE_SPRING_FIELDS))
-    if case.viewer_safe:
-        add_actuator_envelope_geoms(world, first_model, catalog, body_origins or {})
+    add_actuator_envelope_geoms(world, first_model, catalog, body_origins)
     add_colocated_joint_contact_excludes(root, world)
     return ET.ElementTree(root)
 
@@ -1507,15 +1356,7 @@ def write_mujoco_contact_csv(
     output_csv: Path,
     duration_s: float,
 ) -> MujocoContactCsvResult:
-    try:
-        import mujoco  # type: ignore[import-not-found]
-    except ModuleNotFoundError as exc:
-        return MujocoContactCsvResult(
-            attempted=True,
-            mujoco_available=False,
-            completed=False,
-            error=str(exc),
-        )
+    import mujoco  # type: ignore[import-not-found]
 
     fields = [
         "step",
@@ -1542,75 +1383,67 @@ def write_mujoco_contact_csv(
         "friction_coeff",
     ]
 
-    try:
-        model = mujoco.MjModel.from_xml_path(str(xml_path))
-        data = mujoco.MjData(model)
-        steps = max(1, int(math.ceil(duration_s / model.opt.timestep)))
-        output_csv.parent.mkdir(parents=True, exist_ok=True)
-        row_count = 0
-        max_contacts = 0
-        force = np.zeros(6, dtype=float)
-        hold = StandingHold(model, data)
+    model = mujoco.MjModel.from_xml_path(str(xml_path))
+    data = mujoco.MjData(model)
+    steps = max(1, int(math.ceil(duration_s / model.opt.timestep)))
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    row_count = 0
+    max_contacts = 0
+    force = np.zeros(6, dtype=float)
+    hold = StandingHold(model, data)
 
-        with output_csv.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fields)
-            writer.writeheader()
-            for step_idx in range(steps):
-                hold.apply(model, data)
-                mujoco.mj_step(model, data)
-                max_contacts = max(max_contacts, int(data.ncon))
-                for contact_idx in range(data.ncon):
-                    contact = data.contact[contact_idx]
-                    mujoco.mj_contactForce(model, data, contact_idx, force)
-                    geom1 = int(contact.geom1)
-                    geom2 = int(contact.geom2)
-                    body1 = int(model.geom_bodyid[geom1])
-                    body2 = int(model.geom_bodyid[geom2])
-                    normal = np.array(contact.frame[:3], dtype=float)
-                    tangential_force = float(np.linalg.norm(force[1:3]))
-                    writer.writerow(
-                        {
-                            "step": step_idx,
-                            "time_s": fmt(float(data.time)),
-                            "source": "mujoco_contact_force",
-                            "contact_index": contact_idx,
-                            "geom1": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom1) or "",
-                            "geom2": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom2) or "",
-                            "body1": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body1) or "",
-                            "body2": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body2) or "",
-                            "contact_x_m": fmt(float(contact.pos[0])),
-                            "contact_y_m": fmt(float(contact.pos[1])),
-                            "contact_z_m": fmt(float(contact.pos[2])),
-                            "normal_x": fmt(float(normal[0])),
-                            "normal_y": fmt(float(normal[1])),
-                            "normal_z": fmt(float(normal[2])),
-                            "normal_force_n": fmt(float(force[0])),
-                            "tangent_force_1_n": fmt(float(force[1])),
-                            "tangent_force_2_n": fmt(float(force[2])),
-                            "tangential_force_n": fmt(tangential_force),
-                            "torsional_friction_n_m": fmt(float(force[3])),
-                            "rolling_friction_1_n_m": fmt(float(force[4])),
-                            "rolling_friction_2_n_m": fmt(float(force[5])),
-                            "friction_coeff": fmt(float(contact.friction[0])),
-                        }
-                    )
-                    row_count += 1
+    with output_csv.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        for step_idx in range(steps):
+            hold.apply(model, data)
+            mujoco.mj_step(model, data)
+            max_contacts = max(max_contacts, int(data.ncon))
+            for contact_idx in range(data.ncon):
+                contact = data.contact[contact_idx]
+                mujoco.mj_contactForce(model, data, contact_idx, force)
+                geom1 = int(contact.geom1)
+                geom2 = int(contact.geom2)
+                body1 = int(model.geom_bodyid[geom1])
+                body2 = int(model.geom_bodyid[geom2])
+                normal = np.array(contact.frame[:3], dtype=float)
+                tangential_force = float(np.linalg.norm(force[1:3]))
+                writer.writerow(
+                    {
+                        "step": step_idx,
+                        "time_s": fmt(float(data.time)),
+                        "source": "mujoco_contact_force",
+                        "contact_index": contact_idx,
+                        "geom1": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom1) or "",
+                        "geom2": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom2) or "",
+                        "body1": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body1) or "",
+                        "body2": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body2) or "",
+                        "contact_x_m": fmt(float(contact.pos[0])),
+                        "contact_y_m": fmt(float(contact.pos[1])),
+                        "contact_z_m": fmt(float(contact.pos[2])),
+                        "normal_x": fmt(float(normal[0])),
+                        "normal_y": fmt(float(normal[1])),
+                        "normal_z": fmt(float(normal[2])),
+                        "normal_force_n": fmt(float(force[0])),
+                        "tangent_force_1_n": fmt(float(force[1])),
+                        "tangent_force_2_n": fmt(float(force[2])),
+                        "tangential_force_n": fmt(tangential_force),
+                        "torsional_friction_n_m": fmt(float(force[3])),
+                        "rolling_friction_1_n_m": fmt(float(force[4])),
+                        "rolling_friction_2_n_m": fmt(float(force[5])),
+                        "friction_coeff": fmt(float(contact.friction[0])),
+                    }
+                )
+                row_count += 1
 
-        return MujocoContactCsvResult(
-            attempted=True,
-            mujoco_available=True,
-            completed=True,
-            steps=steps,
-            rows=row_count,
-            max_contacts=max_contacts,
-        )
-    except Exception as exc:  # pragma: no cover - depends on optional external solver.
-        return MujocoContactCsvResult(
-            attempted=True,
-            mujoco_available=True,
-            completed=False,
-            error=f"{type(exc).__name__}: {exc}",
-        )
+    return MujocoContactCsvResult(
+        attempted=True,
+        mujoco_available=True,
+        completed=True,
+        steps=steps,
+        rows=row_count,
+        max_contacts=max_contacts,
+    )
 
 
 class KneeSpringField:
@@ -1701,18 +1534,6 @@ def actuated_joint_addresses(model: Any) -> tuple[np.ndarray, np.ndarray]:
     return model.jnt_qposadr[joint_ids], model.jnt_dofadr[joint_ids]
 
 
-def cable_tensions_n(model: Any, data: Any) -> dict[str, float]:
-    """Tension in each cable: actuator torque times the gear (1 / spool radius)."""
-    import mujoco
-
-    return {
-        mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_TENDON, int(model.actuator_trnid[index, 0])):
-            float(data.actuator_force[index] * model.actuator_gear[index, 0])
-        for index in range(model.nu)
-        if model.actuator_trntype[index] == mujoco.mjtTrn.mjTRN_TENDON
-    }
-
-
 def position_hold_torques(
     model: Any,
     data: Any,
@@ -1794,6 +1615,52 @@ class TrajectoryTrackingResult:
     peak_torque_nm: dict[str, float]
     rms_torque_nm: dict[str, float]
     peak_cable_tension_n: dict[str, float]
+
+
+@dataclass(frozen=True)
+class JumpResult:
+    crouch_drop_m: float
+    took_off: bool
+    standing_com_height_m: float
+    # Centre-of-mass rise above its standing height: the jump height.
+    apex_com_rise_m: float
+    # Of that, the part gained in the air after the last foot left the ground.
+    flight_com_rise_m: float
+    max_foot_clearance_m: float
+    takeoff_speed_m_s: float
+    airborne_time_s: float
+    crouch_reach_error_m: float
+    extend_reach_error_m: float
+    peak_torque_nm: dict[str, float]
+    non_foot_ground_contacts: tuple[str, ...]
+
+
+def leg_joint_targets(model: Any, solutions: Mapping[str, ik.LegIKSolution],
+                      reference: Mapping[str, ik.LegIKSolution]) -> np.ndarray:
+    """Per-actuator joint targets for a leg pose, relative to the pose the model was exported in."""
+    import mujoco
+
+    joint_ids, _torque_per_ctrl = actuator_transmissions(model)
+    targets = np.zeros(model.nu)
+    for column, joint_id in enumerate(joint_ids):
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, int(joint_id))
+        for leg in LEG_ORDER:
+            if name.startswith(f"{leg}_"):
+                joint = name[len(leg) + 1:]
+                targets[column] = solutions[leg].angles_rad[joint] - reference[leg].angles_rad[joint]
+    return targets
+
+
+def cable_tensions_n(model: Any, data: Any) -> dict[str, float]:
+    """Tension in each cable: actuator torque times the gear (1 / spool radius)."""
+    import mujoco
+
+    return {
+        mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_TENDON, int(model.actuator_trnid[index, 0])):
+            float(data.actuator_force[index] * model.actuator_gear[index, 0])
+        for index in range(model.nu)
+        if model.actuator_trntype[index] == mujoco.mjtTrn.mjTRN_TENDON
+    }
 
 
 def trajectory_joint_targets(model: Any, frames: list[ik.TrajectoryFrame]) -> tuple[np.ndarray, np.ndarray]:
@@ -1901,38 +1768,322 @@ def simulate_trajectory(
     )
 
 
-@dataclass(frozen=True)
-class JumpResult:
-    crouch_drop_m: float
-    took_off: bool
-    standing_com_height_m: float
-    # Centre-of-mass rise above its standing height: the jump height.
-    apex_com_rise_m: float
-    # Of that, the part gained in the air after the last foot left the ground.
-    flight_com_rise_m: float
-    max_foot_clearance_m: float
-    takeoff_speed_m_s: float
-    airborne_time_s: float
-    crouch_reach_error_m: float
-    extend_reach_error_m: float
-    peak_torque_nm: dict[str, float]
-    non_foot_ground_contacts: tuple[str, ...]
+def simulate_position_hold(
+    xml_path: Path,
+    duration_s: float,
+    kp_nm_per_rad: float = DEFAULT_HOLD_KP_NM_PER_RAD,
+    kd_nm_s_per_rad: float = DEFAULT_HOLD_KD_NM_S_PER_RAD,
+    knee_springs: bool = True,
+) -> PositionHoldResult:
+    """Hold the exported pose under gravity and report how well the body stands.
 
-
-def leg_joint_targets(model: Any, solutions: Mapping[str, ik.LegIKSolution],
-                      reference: Mapping[str, ik.LegIKSolution]) -> np.ndarray:
-    """Per-actuator joint targets for a leg pose, relative to the pose the model was exported in."""
+    Torque statistics cover the second half of the run, after the body has settled. With
+    `knee_springs`, the parallel knee springs stored in the model act on the knee joints.
+    """
     import mujoco
 
-    joint_ids, _torque_per_ctrl = actuator_transmissions(model)
-    targets = np.zeros(model.nu)
-    for column, joint_id in enumerate(joint_ids):
-        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, int(joint_id))
-        for leg in LEG_ORDER:
-            if name.startswith(f"{leg}_"):
-                joint = name[len(leg) + 1:]
-                targets[column] = solutions[leg].angles_rad[joint] - reference[leg].angles_rad[joint]
-    return targets
+    model = mujoco.MjModel.from_xml_path(str(xml_path))
+    data = mujoco.MjData(model)
+    hold = StandingHold(model, data, knee_springs)
+    springs = hold.springs
+    root_z0 = float(data.qpos[2])
+    names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, index) for index in range(model.nu)]
+    squared = np.zeros(model.nu)
+    peak = np.zeros(model.nu)
+    samples = 0
+    while data.time < duration_s:
+        hold.apply(model, data, kp_nm_per_rad, kd_nm_s_per_rad)
+        mujoco.mj_step(model, data)
+        if not np.isfinite(data.qpos).all():
+            raise RuntimeError(f"position hold diverged at t={data.time:.3f} s")
+        if data.time >= duration_s / 2.0:
+            squared += data.actuator_force ** 2
+            peak = np.maximum(peak, np.abs(data.actuator_force))
+            samples += 1
+    if samples == 0:
+        raise ValueError("duration_s is too short to collect torque statistics")
+
+    ground_geoms: set[str] = set()
+    normal_force = 0.0
+    wrench = np.zeros(6)
+    for index in range(data.ncon):
+        contact = data.contact[index]
+        pair = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom) or "" for geom in (contact.geom1, contact.geom2)]
+        if "ground" not in pair:
+            continue
+        mujoco.mj_contactForce(model, data, index, wrench)
+        normal_force += float(wrench[0])
+        ground_geoms.add(pair[1] if pair[0] == "ground" else pair[0])
+    weight = float(model.body_mass.sum()) * float(np.linalg.norm(model.opt.gravity))
+    knee_state = (springs or KneeSpringField(model)).state(data)
+    return PositionHoldResult(
+        duration_s=float(data.time),
+        root_height_change_m=float(data.qpos[2]) - root_z0,
+        max_joint_error_rad=float(np.abs(hold.target_qpos - data.qpos[actuated_joint_addresses(model)[0]]).max()),
+        ground_contact_geoms=tuple(sorted(ground_geoms)),
+        ground_normal_force_n=normal_force,
+        weight_n=weight,
+        rms_torque_nm={name: float(value) for name, value in zip(names, np.sqrt(squared / samples))},
+        peak_torque_nm={name: float(value) for name, value in zip(names, peak)},
+        knee_bend_rad={leg: bend for leg, (bend, _torque) in knee_state.items()},
+        knee_spring_torque_nm={leg: (torque if springs is not None else 0.0) for leg, (_bend, torque) in knee_state.items()},
+    )
+
+
+@dataclass(frozen=True)
+class InterferencePair:
+    """Two actuator envelopes that overlap somewhere in the joint ranges."""
+
+    first: str
+    second: str
+    max_depth_m: float
+    pose_fraction: float
+    worst_pose_deg: dict[str, float]
+
+
+@dataclass(frozen=True)
+class InterferenceSweep:
+    poses: int
+    stance_pairs: tuple[InterferencePair, ...]
+    pairs: tuple[InterferencePair, ...]
+
+
+def interference_model(xml_path: Path) -> Any:
+    """The exported model with only the actuator envelopes able to touch, and every pair of
+    them checked: also parent-child bodies and the pairs excluded from physical contact."""
+    import mujoco
+
+    root = ET.parse(xml_path).getroot()
+    for contact in root.findall("contact"):
+        root.remove(contact)
+    option = root.find("option")
+    if option is None:
+        raise ValueError(f"{xml_path}: no <option> element")
+    ET.SubElement(option, "flag", filterparent="disable")
+    envelopes = 0
+    for geom in root.iter("geom"):
+        is_envelope = geom.get("name", "").endswith("_envelope")
+        envelopes += is_envelope
+        geom.set("contype", "1" if is_envelope else "0")
+        geom.set("conaffinity", "1" if is_envelope else "0")
+    if envelopes == 0:
+        raise ValueError(f"{xml_path}: the model has no actuator envelopes")
+    return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+
+
+def sweep_actuator_interference(
+    xml_path: Path,
+    poses: int = 20000,
+    seed: int = 0,
+    tolerance_m: float = 2.0e-4,
+) -> InterferenceSweep:
+    """Look for actuator envelopes that run into each other anywhere in the joint ranges.
+
+    Every actuated joint is drawn uniformly inside its limits, `poses` times; the pose the model
+    was exported in is checked first. Envelopes fixed to the same body cannot move against each
+    other, so one check covers them, and MuJoCo leaves them out: they are checked separately with
+    a distance query. Overlaps shallower than `tolerance_m` count as touching, not interfering.
+    """
+    import mujoco
+
+    model = interference_model(xml_path)
+    data = mujoco.MjData(model)
+    hinges = [index for index in range(model.njnt) if model.jnt_type[index] == mujoco.mjtJoint.mjJNT_HINGE]
+    names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, index) for index in hinges]
+    address = model.jnt_qposadr[hinges]
+    low, high = model.jnt_range[hinges, 0], model.jnt_range[hinges, 1]
+    # A follower joint (the lower jaw) copies its driver; it carries no actuator and stays put.
+    driven = np.array([mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"{name}_motor") >= 0 for name in names])
+    geom_name = lambda geom: (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, int(geom)) or "").removesuffix("_envelope")
+
+    def overlaps() -> dict[tuple[str, str], float]:
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_collision(model, data)
+        found: dict[tuple[str, str], float] = {}
+        for index in range(data.ncon):
+            contact = data.contact[index]
+            if contact.dist < -tolerance_m:
+                pair = tuple(sorted((geom_name(contact.geom1), geom_name(contact.geom2))))
+                found[pair] = max(found.get(pair, 0.0), -float(contact.dist))
+        return found
+
+    def same_body_overlaps() -> dict[tuple[str, str], float]:
+        found: dict[tuple[str, str], float] = {}
+        envelopes = [g for g in range(model.ngeom) if int(model.geom_contype[g]) == 1]
+        fromto = np.zeros(6)
+        for i, first in enumerate(envelopes):
+            for second in envelopes[i + 1:]:
+                if model.geom_bodyid[first] == model.geom_bodyid[second]:
+                    distance = mujoco.mj_geomDistance(model, data, first, second, 0.05, fromto)
+                    if distance < -tolerance_m:
+                        found[tuple(sorted((geom_name(first), geom_name(second))))] = -float(distance)
+        return found
+
+    mujoco.mj_forward(model, data)
+    reference = data.qpos.copy()
+    stance = {**overlaps(), **same_body_overlaps()}
+    stance_pairs = tuple(InterferencePair(a, b, depth, 1.0, {}) for (a, b), depth in sorted(stance.items()))
+
+    rng = np.random.default_rng(seed)
+    worst: dict[tuple[str, str], tuple[float, np.ndarray]] = {}
+    hits: dict[tuple[str, str], int] = {}
+    for _ in range(poses):
+        sample = rng.uniform(low, high)
+        data.qpos[:] = reference
+        data.qpos[address[driven]] = sample[driven]
+        for pair, depth in overlaps().items():
+            hits[pair] = hits.get(pair, 0) + 1
+            if pair not in worst or depth > worst[pair][0]:
+                worst[pair] = (depth, sample.copy())
+    pairs = []
+    for pair, (depth, sample) in sorted(worst.items(), key=lambda item: -item[1][0]):
+        # Report only the joints of the two actuators' own chains, to keep the pose readable.
+        relevant = {name: float(np.degrees(value)) for name, value, moves in zip(names, sample, driven) if moves}
+        pairs.append(InterferencePair(pair[0], pair[1], depth, hits[pair] / poses, relevant))
+    return InterferenceSweep(poses=poses, stance_pairs=stance_pairs, pairs=tuple(pairs))
+
+
+class InterferenceMonitor:
+    """Checks a simulated motion for actuator envelopes running into each other.
+
+    Use it as the `on_step` callback of a simulation (it can be chained after another callback).
+    Every `every_s` of simulated time it copies the pose into the interference model and records
+    the overlapping pairs with their deepest overlap.
+    """
+
+    def __init__(self, xml_path: Path, every_s: float = 0.004, tolerance_m: float = 2.0e-4, then: Any = None) -> None:
+        import mujoco
+
+        self._model = interference_model(xml_path)
+        self._data = mujoco.MjData(self._model)
+        self._every_s = every_s
+        self._tolerance_m = tolerance_m
+        self._next_time_s = 0.0
+        self._then = then
+        self.checked_poses = 0
+        self.pairs: dict[tuple[str, str], float] = {}
+
+    def __call__(self, model: Any, data: Any) -> None:
+        import mujoco
+
+        if self._then is not None:
+            self._then(model, data)
+        if data.time < self._next_time_s:
+            return
+        self._next_time_s = float(data.time) + self._every_s
+        self._data.qpos[:] = data.qpos
+        mujoco.mj_kinematics(self._model, self._data)
+        mujoco.mj_collision(self._model, self._data)
+        self.checked_poses += 1
+        for index in range(self._data.ncon):
+            contact = self._data.contact[index]
+            if contact.dist < -self._tolerance_m:
+                names = [(mujoco.mj_id2name(self._model, mujoco.mjtObj.mjOBJ_GEOM, int(geom)) or "").removesuffix("_envelope")
+                         for geom in (contact.geom1, contact.geom2)]
+                pair = tuple(sorted(names))
+                self.pairs[pair] = max(self.pairs.get(pair, 0.0), -float(contact.dist))
+
+
+class PeakLoadRecorder:
+    """Collects the peak loads of a simulated motion, for the structural analysis.
+
+    Use it as the `on_step` callback of a simulation. Per foot it keeps the ground reaction at
+    the instant its magnitude peaks (a force on the foot, in world axes); per actuator the peak
+    torque; per cable the peak tension.
+    """
+
+    def __init__(self) -> None:
+        self.foot_force_n: dict[str, np.ndarray] = {}
+        self.foot_force_time_s: dict[str, float] = {}
+        self.actuator_torque_nm: dict[str, float] = {}
+        self.cable_tension_n: dict[str, float] = {}
+        self._ready = False
+
+    def _prepare(self, model: Any) -> None:
+        import mujoco
+
+        self._ground = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "ground")
+        self._feet = {
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{leg}_foot_contact"): leg for leg in LEG_ORDER
+        }
+        self._actuators = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, i) for i in range(model.nu)]
+        self.foot_force_n = {leg: np.zeros(3) for leg in LEG_ORDER}
+        self.foot_force_time_s = {leg: 0.0 for leg in LEG_ORDER}
+        self.actuator_torque_nm = {name: 0.0 for name in self._actuators}
+        self._wrench = np.zeros(6)
+        self._ready = True
+
+    def __call__(self, model: Any, data: Any) -> None:
+        import mujoco
+
+        if not self._ready:
+            self._prepare(model)
+        forces = {leg: np.zeros(3) for leg in LEG_ORDER}
+        for index in range(data.ncon):
+            contact = data.contact[index]
+            if self._ground not in (contact.geom1, contact.geom2):
+                continue
+            foot = int(contact.geom2 if contact.geom1 == self._ground else contact.geom1)
+            if foot not in self._feet:
+                continue
+            mujoco.mj_contactForce(model, data, index, self._wrench)
+            # The contact frame's rows are its axes; the force is the one on the second geom.
+            world = contact.frame.reshape(3, 3).T @ self._wrench[:3]
+            forces[self._feet[foot]] += world if contact.geom1 == self._ground else -world
+        for leg, force in forces.items():
+            if float(np.linalg.norm(force)) > float(np.linalg.norm(self.foot_force_n[leg])):
+                self.foot_force_n[leg] = force
+                self.foot_force_time_s[leg] = float(data.time)
+        for name, torque in zip(self._actuators, np.abs(data.actuator_force)):
+            self.actuator_torque_nm[name] = max(self.actuator_torque_nm[name], float(torque))
+        for cable, tension in cable_tensions_n(model, data).items():
+            self.cable_tension_n[cable] = max(self.cable_tension_n.get(cable, 0.0), abs(tension))
+
+
+def write_motion_loads(
+    recorders: Mapping[str, PeakLoadRecorder],
+    weight_n: float,
+    foot_loads_path: Path,
+    actuator_loads_path: Path,
+) -> None:
+    """Write the peak loads of several motions: ground reactions as load cases for the structure
+    (same columns as the quasi-static feedback file, plus magnitude), and actuator / cable loads."""
+    foot_fields = ["load_case", "motion", "time_s", "source", "fem_node", "leg",
+                   "force_x_n", "force_y_n", "force_z_n", "force_n", "body_weights"]
+    foot_loads_path.parent.mkdir(parents=True, exist_ok=True)
+    with foot_loads_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=foot_fields)
+        writer.writeheader()
+        for motion, recorder in recorders.items():
+            for leg in LEG_ORDER:
+                force = recorder.foot_force_n[leg]
+                magnitude = float(np.linalg.norm(force))
+                writer.writerow({
+                    "load_case": f"{motion}_{leg}_peak_ground_reaction",
+                    "motion": motion,
+                    "time_s": fmt(recorder.foot_force_time_s[leg]),
+                    "source": "mujoco_contact_force_peak",
+                    "fem_node": f"{leg}_toe_endpoint",
+                    "leg": leg,
+                    "force_x_n": fmt(float(force[0])),
+                    "force_y_n": fmt(float(force[1])),
+                    "force_z_n": fmt(float(force[2])),
+                    "force_n": fmt(magnitude),
+                    "body_weights": fmt(magnitude / weight_n),
+                })
+    actuator_fields = ["motion", "joint", "peak_actuator_torque_nm", "peak_cable_tension_n"]
+    with actuator_loads_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=actuator_fields)
+        writer.writeheader()
+        for motion, recorder in recorders.items():
+            for name, torque in recorder.actuator_torque_nm.items():
+                joint = name.removesuffix("_motor")
+                writer.writerow({
+                    "motion": motion,
+                    "joint": joint,
+                    "peak_actuator_torque_nm": fmt(torque),
+                    "peak_cable_tension_n": fmt(recorder.cable_tension_n.get(f"{joint}_cable", 0.0)),
+                })
 
 
 def jump_poses(
@@ -2084,8 +2235,9 @@ def simulate_jump(
         step(stand_q if (descending and retract_for_landing) else extend_q, DEFAULT_HOLD_KP_NM_PER_RAD)
         height = com_height()
         in_air = feet_on_ground() == 0
-        landed = landed or not in_air
-        if not landed:
+        # A foot brushing the ground in the first instants after lift-off is not a landing.
+        landed = landed or (not in_air and data.time - start >= 0.05)
+        if not landed and in_air:
             apex = max(apex, height)
             airborne += float(model.opt.timestep)
             # Gap between the lowest foot sphere and the ground plane.
@@ -2237,124 +2389,46 @@ class JumpController:
         self.hold.apply(model, data, kp)
 
 
-def simulate_position_hold(
-    xml_path: Path,
-    duration_s: float,
-    kp_nm_per_rad: float = DEFAULT_HOLD_KP_NM_PER_RAD,
-    kd_nm_s_per_rad: float = DEFAULT_HOLD_KD_NM_S_PER_RAD,
-    knee_springs: bool = True,
-) -> PositionHoldResult:
-    """Hold the exported pose under gravity and report how well the body stands.
-
-    Torque statistics cover the second half of the run, after the body has settled. With
-    `knee_springs`, the parallel knee springs stored in the model act on the knee joints.
-    """
-    import mujoco
-
-    model = mujoco.MjModel.from_xml_path(str(xml_path))
-    data = mujoco.MjData(model)
-    hold = StandingHold(model, data, knee_springs)
-    springs = hold.springs
-    root_z0 = float(data.qpos[2])
-    names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, index) for index in range(model.nu)]
-    squared = np.zeros(model.nu)
-    peak = np.zeros(model.nu)
-    samples = 0
-    while data.time < duration_s:
-        hold.apply(model, data, kp_nm_per_rad, kd_nm_s_per_rad)
-        mujoco.mj_step(model, data)
-        if not np.isfinite(data.qpos).all():
-            raise RuntimeError(f"position hold diverged at t={data.time:.3f} s")
-        if data.time >= duration_s / 2.0:
-            squared += data.actuator_force ** 2
-            peak = np.maximum(peak, np.abs(data.actuator_force))
-            samples += 1
-    if samples == 0:
-        raise ValueError("duration_s is too short to collect torque statistics")
-
-    ground_geoms: set[str] = set()
-    normal_force = 0.0
-    wrench = np.zeros(6)
-    for index in range(data.ncon):
-        contact = data.contact[index]
-        pair = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom) or "" for geom in (contact.geom1, contact.geom2)]
-        if "ground" not in pair:
-            continue
-        mujoco.mj_contactForce(model, data, index, wrench)
-        normal_force += float(wrench[0])
-        ground_geoms.add(pair[1] if pair[0] == "ground" else pair[0])
-    weight = float(model.body_mass.sum()) * float(np.linalg.norm(model.opt.gravity))
-    knee_state = (springs or KneeSpringField(model)).state(data)
-    return PositionHoldResult(
-        duration_s=float(data.time),
-        root_height_change_m=float(data.qpos[2]) - root_z0,
-        max_joint_error_rad=float(np.abs(hold.target_qpos - data.qpos[actuated_joint_addresses(model)[0]]).max()),
-        ground_contact_geoms=tuple(sorted(ground_geoms)),
-        ground_normal_force_n=normal_force,
-        weight_n=weight,
-        rms_torque_nm={name: float(value) for name, value in zip(names, np.sqrt(squared / samples))},
-        peak_torque_nm={name: float(value) for name, value in zip(names, peak)},
-        knee_bend_rad={leg: bend for leg, (bend, _torque) in knee_state.items()},
-        knee_spring_torque_nm={leg: (torque if springs is not None else 0.0) for leg, (_bend, torque) in knee_state.items()},
-    )
-
-
 def run_mujoco_smoke(
     xml_path: Path,
     output_csv: Path,
     duration_s: float,
 ) -> MujocoSmokeResult:
-    try:
-        import mujoco  # type: ignore[import-not-found]
-    except ModuleNotFoundError as exc:
-        return MujocoSmokeResult(
-            attempted=True,
-            mujoco_available=False,
-            completed=False,
-            error=str(exc),
-        )
+    import mujoco  # type: ignore[import-not-found]
 
-    try:
-        model = mujoco.MjModel.from_xml_path(str(xml_path))
-        data = mujoco.MjData(model)
-        steps = max(1, int(math.ceil(duration_s / model.opt.timestep)))
-        output_csv.parent.mkdir(parents=True, exist_ok=True)
-        max_contacts = 0
-        min_root_z: float | None = None
-        hold = StandingHold(model, data)
-        with output_csv.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=["step", "time_s", "root_z_m", "contact_count"])
-            writer.writeheader()
-            for step_idx in range(steps):
-                hold.apply(model, data)
-                mujoco.mj_step(model, data)
-                root_z = float(data.qpos[2]) if data.qpos.size >= 3 else 0.0
-                min_root_z = root_z if min_root_z is None else min(min_root_z, root_z)
-                max_contacts = max(max_contacts, int(data.ncon))
-                writer.writerow(
-                    {
-                        "step": step_idx,
-                        "time_s": fmt(float(data.time)),
-                        "root_z_m": fmt(root_z),
-                        "contact_count": int(data.ncon),
-                    }
-                )
-        return MujocoSmokeResult(
-            attempted=True,
-            mujoco_available=True,
-            completed=True,
-            steps=steps,
-            final_time_s=float(data.time),
-            max_contacts=max_contacts,
-            min_root_z_m=min_root_z,
-        )
-    except Exception as exc:  # pragma: no cover - depends on optional external solver.
-        return MujocoSmokeResult(
-            attempted=True,
-            mujoco_available=True,
-            completed=False,
-            error=f"{type(exc).__name__}: {exc}",
-        )
+    model = mujoco.MjModel.from_xml_path(str(xml_path))
+    data = mujoco.MjData(model)
+    steps = max(1, int(math.ceil(duration_s / model.opt.timestep)))
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    max_contacts = 0
+    min_root_z: float | None = None
+    hold = StandingHold(model, data)
+    with output_csv.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["step", "time_s", "root_z_m", "contact_count"])
+        writer.writeheader()
+        for step_idx in range(steps):
+            hold.apply(model, data)
+            mujoco.mj_step(model, data)
+            root_z = float(data.qpos[2]) if data.qpos.size >= 3 else 0.0
+            min_root_z = root_z if min_root_z is None else min(min_root_z, root_z)
+            max_contacts = max(max_contacts, int(data.ncon))
+            writer.writerow(
+                {
+                    "step": step_idx,
+                    "time_s": fmt(float(data.time)),
+                    "root_z_m": fmt(root_z),
+                    "contact_count": int(data.ncon),
+                }
+            )
+    return MujocoSmokeResult(
+        attempted=True,
+        mujoco_available=True,
+        completed=True,
+        steps=steps,
+        final_time_s=float(data.time),
+        max_contacts=max_contacts,
+        min_root_z_m=min_root_z,
+    )
 
 
 def summary_dict(case: MujocoCase) -> dict[str, Any]:
@@ -2371,7 +2445,7 @@ def summary_dict(case: MujocoCase) -> dict[str, Any]:
     exported_specs = exported_joint_specs(case)
     mass_assignments = (
         mujoco_body_mass_assignments(case.ik_case.frames[0].model)
-        if case.viewer_safe and case.ik_case.frames
+        if case.ik_case.frames
         else {}
     )
     topology_body_count = (
@@ -2384,7 +2458,7 @@ def summary_dict(case: MujocoCase) -> dict[str, Any]:
                 DEFAULT_FOOT_FRICTION,
             )
         )
-        if case.viewer_safe and case.ik_case.frames
+        if case.ik_case.frames
         else 0
     )
     return {
@@ -2396,10 +2470,10 @@ def summary_dict(case: MujocoCase) -> dict[str, Any]:
             "contact_geometry_exported": True,
             "visible_structure_collision_enabled": True,
             "viewer_safe_foot_pins": False,
-            "viewer_safe_uses_mujoco_foot_contacts": case.viewer_safe,
-            "viewer_safe_uses_distributed_basic_motion_mass": case.viewer_safe,
-            "viewer_safe_separates_leg_dofs_into_bodies": case.viewer_safe,
-            "viewer_safe_uses_data_topology_tree": case.viewer_safe,
+            "viewer_safe_uses_mujoco_foot_contacts": True,
+            "viewer_safe_uses_distributed_basic_motion_mass": True,
+            "viewer_safe_separates_leg_dofs_into_bodies": True,
+            "viewer_safe_uses_data_topology_tree": True,
             "torque_limited_mujoco_motors": True,
             "position_servo_actuators": False,
             "contact_loadcases_from_mujoco": case.contact_csv_result.completed,
@@ -2500,7 +2574,6 @@ def build_mujoco_case(
     friction_coeff: float,
     run_mujoco: bool,
     mujoco_duration_s: float,
-    viewer_safe: bool = False,
 ) -> MujocoCase:
     ik_case = ik.build_ik_case(
         description,
@@ -2529,7 +2602,6 @@ def build_mujoco_case(
         joint_specs=joint_specs,
         contact_rows=contact_rows,
         out_dir=out_dir,
-        viewer_safe=viewer_safe,
         xml_path=out_dir / "mujoco_model.xml",
         mjcf_path=out_dir / "mujoco_model.mjcf",
         contact_csv_path=out_dir / "contact_loadcases.csv",
@@ -2557,7 +2629,6 @@ def build_mujoco_case(
         joint_specs=case.joint_specs,
         contact_rows=case.contact_rows,
         out_dir=case.out_dir,
-        viewer_safe=case.viewer_safe,
         xml_path=case.xml_path,
         mjcf_path=case.mjcf_path,
         contact_csv_path=case.contact_csv_path,

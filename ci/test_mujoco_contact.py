@@ -144,6 +144,25 @@ class MujocoMujocoContactTest(unittest.TestCase):
             total_normal_n = sum(float(row["normal_force_n"]) for row in settled)
             self.assertAlmostEqual(total_normal_n, weight_n, delta=0.02 * weight_n)
 
+    def test_simulation_errors_are_raised_not_recorded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            broken = Path(tmp) / "broken.xml"
+            broken.write_text("<mujoco><worldbody><body><geom type='nonsense'/></body></worldbody></mujoco>", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                mujoco.write_mujoco_contact_csv(broken, Path(tmp) / "out.csv", 0.1)
+            with self.assertRaises(ValueError):
+                mujoco.run_mujoco_smoke(broken, Path(tmp) / "smoke.csv", 0.1)
+
+    def test_exported_model_has_a_full_joint_tree_and_no_fixed_stubs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = self.build_case(Path(tmp), frame_count=1)
+            root = ET.parse(case.mjcf_path).getroot()
+        bodies = {body.attrib.get("name", "") for body in root.iter("body")}
+        self.assertFalse(any(name.startswith("joint_stub_") for name in bodies))
+        self.assertTrue({"waist_yaw_body", "waist_pitch_body", "neck_yaw_body", "neck_pitch_body"} <= bodies)
+        hinges = {joint.attrib["name"] for joint in root.find("worldbody").iter("joint") if "name" in joint.attrib}
+        self.assertTrue({"waist_yaw", "waist_pitch", "front_left_knee_bend", "rear_right_toe_bend", "head_claw"} <= hinges)
+
     def test_stand_contact_proxy_balances_weight_and_com_moment(self):
         with tempfile.TemporaryDirectory() as tmp:
             case = self.build_case(Path(tmp), frame_count=1)

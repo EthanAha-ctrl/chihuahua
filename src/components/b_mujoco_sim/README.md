@@ -1,270 +1,255 @@
-# MuJoCo: MuJoCo Contact First Light
+# b：MuJoCo 仿真
 
-目标：把 Basic motion/2/3 的几何、质量、关节命令和支撑检查接到 MuJoCo/contact
-侧，先建立可测试的 XML export、接触载荷表和 FEM 回灌接口。
+a 给出一台机体的几何、质量和关节轨迹，但 a 不含重力，也不含地面。b 把同一台机体放进 MuJoCo，回答 a 回答不了的三个问题，并把答案交给 c：
 
-MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller。它先回答：
+1. 它在重力和地面接触下站得住、走得动、跳得起来吗？
+2. 做这些动作时，执行器够不够用，执行器之间会不会相撞？
+3. 这些动作在结构上产生多大的载荷？
+
+本文按这条线往下写：先说 b 从哪里取输入，再说模型是怎么搭的，然后是控制、三种运动、干涉检查，最后是交给 c 的载荷。每一节只依赖它前面的几节。
+
+## 1. 输入
+
+b 不自己定义任何几何或选型，全部来自前面的组件：
+
+| 来源 | 取什么 |
+| --- | --- |
+| `vendor/reference/urdf/chihuahua/lists.md`（机体描述） | 连杆长度、关节限位、站姿、执行器选型与摆放参数、弹簧与绳的参数 |
+| `vendor/components/joint/lists.md` | 每个执行器的质量、堵转力矩、空载转速、外形包络 |
+| `z_common/mass_model.py` | 质量元素、质心、执行器的摆放位置 |
+| `z_common/rod_graph.py` | 整机的杆系拓扑。c 的 FEM 用的是同一张图，b 不引用 c |
+| `a_basic_motion/ik_control.py` | 站姿、静步与小跑的逐帧关节角，以及逐帧可行性检查 |
+
+依赖是单向的：b 用 a 和 `z_common`，不用 c、d、e。
+
+## 2. 模型
+
+模型只有一种，由 `mujoco_contact.py` 从上面的输入生成为 MJCF。
+
+### 2.1 刚体与关节
+
+机体是一棵完整的关节树，每个关节都是活动铰链，共 21 个受驱动的关节：腰偏航、腰俯仰，四条腿各四个（髋外展、髋俯仰、膝、趾），颈偏航、颈俯仰、头爪。每条腿的四个关节是串联的四个刚体；头爪的上下颚由一个关节驱动，下颚通过等式约束对称跟随。
+
+导出时每个关节的零位就是 a 给出的站姿，所以"关节角为零"等于"站着"。
+
+### 2.2 质量
+
+质量模型里的每个质量元素都分到它实际所在的刚体上，根刚体不集中任何额外质量。执行器挂在它所驱动关节的前一段连杆上：
+
+| 执行器 | 所在刚体 |
+| --- | --- |
+| 髋外展 | 躯干（前肢的在前躯，后肢的在后躯） |
+| 髋俯仰 | 外展连杆 |
+| 膝 | 大腿 |
+| 趾 | 小腿 |
+| 颈偏航、头爪 | 前躯 |
+| 颈俯仰 | 颈的偏航连杆 |
+
+全部刚体的质量之和等于质量模型的总质量，现为 2.918 kg。
+
+### 2.3 接触
+
+四只脚各是一个半径 12 mm 的球，与地面的摩擦系数为 0.9；结构连杆的胶囊体也参与碰撞，所以摔倒时躯干和腿会真的撞到地面。接触的时间常数取 5 ms（步长 2 ms，RK4 积分）。MuJoCo 默认的 20 ms 会让站着的足端陷进地面约 8 mm，改后约 0.8 mm。
+
+髋外展与髋俯仰、颈偏航与颈俯仰各自共点，后一段连杆的起点嵌在祖父刚体的几何里。这两类刚体对之间不计接触，否则会出现几百牛的虚假接触力。
+
+### 2.4 执行器的力矩与转速
+
+每个关节由一个力矩电机驱动，控制量就是执行器的力矩。执行器有两条限制：
+
+- 力矩不超过堵转力矩。
+- 力矩随转速线性下降：静止时是堵转力矩，到空载转速时为零，超过空载转速时变为制动。空载转速取自 joint list 的 `max_speed_rad_s`，随模型存放在每个电机上。
+
+第二条决定了它能跳多高。去掉它，仿真给出的跳高会偏大数倍。
+
+### 2.5 绳传动
+
+膝、趾、头爪共 9 个关节由绳驱动。每根绳是一条 fixed tendon（`<关节>_cable`），系数为关节滑轮半径；电机作用在绳上，gear 为绕线轮半径的倒数。绳是闭环的，两个方向都传力，没有摩擦与伸长。
+
+电机的控制量和 `actuator_force` 仍然是执行器力矩；绳张力等于它乘以 gear，由 `cable_tensions_n` 给出。
+
+### 2.6 膝的并联弹簧
+
+弹簧力矩是膝弯角的非线性函数（椭圆凹轮），MJCF 的被动元件表达不了。参数写在 MJCF 的 `<custom><numeric name="knee_spring_front|rear">` 里，力矩由 `KneeSpringField` 在每个仿真步按 `z_common/knee_spring.py` 算出，加到膝关节上。膝弯角由髋、膝、趾三个刚体的原点量得。
+
+### 2.7 执行器的外形包络
+
+21 个执行器各画成一个半透明的圆柱或长方体（`<关节>_envelope`，geom group 2），尺寸取自 joint list，位置取自质量模型，与该执行器的质量点是同一处。包络不参与物理接触，不带质量；它们只用于第 5 节的干涉检查和显示。
+
+## 3. 控制
+
+b 里只有一种控制器：逐关节的位置保持。
 
 ```text
-当前 IK control 姿态能不能导出为 MuJoCo-readable model？
-脚端 contact geometry 和 friction 是否结构化？
-准静态支撑力能否平衡 weight / COM moment？
-接触载荷能否写成 FEM 后续复验可读的 load-case table？
+关节力矩 = kp × (目标角 − 当前角) − kd × 角速度      kp = 40 N·m/rad，kd = 0.4 N·m·s/rad
+执行器力矩 = 关节力矩 ÷ 传动比，再按 2.4 的力矩–转速线限幅
 ```
 
-## Scope
+它没有平衡反馈，不知道机体是否在倾倒。因此下面每一种运动能否成功，取决于给它的目标轨迹本身是否站得住。目标轨迹由 a 规划，b 只负责跟踪。
 
-当前 MuJoCo 覆盖：
+## 4. 三种运动
 
-- 从 IK control trajectory frame 生成 rough MuJoCo XML。
-- 从 `z_common/rod_graph.py` 的 rod graph 生成 whole-body capsule geometry。b 不引用 c；c 的 FEM 用的是同一张 rod graph。
-- 默认 MuJoCo GUI 入口导出 21 个 actuator：waist yaw/pitch、四条腿的
-  articulated chains，以及真实挂在前躯干上的 neck/head chain。每个默认
-  control slider 都连接到可见 articulated geometry。
-- 每条腿的四个 DOF 是串联 MuJoCo bodies：`hip_ab -> hip_pitch -> knee -> toe`。
-  `hip_ab` 和 `hip_pitch` 不再堆在同一个 body 里。
-- `head_claw` 遵循 pygame viewer / Basic motion mass model 的语义：upper
-  jaw 和 lower jaw 由同一个 control 反向联动，对称开合。
-- 默认 actuator 是 MuJoCo torque motor。关节位置保持在 Python 侧完成：
-  `torque = kp * (target - q) - kd * qdot`，再按各执行器的力矩上限限幅
-  （`position_hold_torques`，kp = 40 N·m/rad，kd = 0.4 N·m·s/rad）。
-- 执行器外形包络：21 个执行器按 joint list 的 `envelope_shape` 与 `envelope_size_mm` 画成半透明的圆柱或长方体
-  （geom group 2，名字为 `<关节>_envelope`）。只作显示，不参与接触，不带质量。位置取自质量模型的
-  `mass_model.actuator_placements`，与执行器的质量点是同一处；可调的参数在机体描述的 `build.actuator_mounts.*`。
-  每个执行器挂在它所驱动关节的前一段连杆上：髋外展在躯干，髋俯仰在外展连杆，膝的在大腿，趾的在小腿。
-- 绳驱：膝、趾、头爪共 9 个关节各有一根 fixed tendon（`<关节>_cable`），系数是关节滑轮半径；电机作用在绳上，
-  gear 为 1 / 绕线轮半径。电机的控制量和 `actuator_force` 仍是舵机力矩，绳张力由 `mujoco_contact.cable_tensions_n` 给出。
-  闭环绳双向传力，没有摩擦与伸长。位置保持仍是关节空间的 PD，再按传动比折算成舵机力矩。
-- 转速–力矩限制：每个电机带着它的空载转速（joint list 的 `max_speed_rad_s`），控制器按直流电机的线性特性限幅：
-  静止时是堵转力矩，到空载转速时降为零，超过空载转速时变成制动。没有这一条，起跳会被高估二十倍以上。
-- 原地起跳（`mujoco_contact.simulate_jump`）：先下蹲，再用很硬的关节 PD 把所有腿关节推向伸直，让每个执行器都顶在
-  转速–力矩线上，上升段腿保持伸直，过了最高点再回到站姿落地。跳高按质心相对站立时的升高计。
-- 膝关节的并联弹簧：参数（刚度、平衡角、offset、凹轮 a、b、phi0）作为
-  `<custom><numeric name="knee_spring_front|rear">` 写进 MJCF。力矩是膝弯角的
-  非线性函数（椭圆凹轮），MJCF 的被动元件表达不了，由 `KneeSpringField` 在每个
-  仿真步按 `z_common/knee_spring.py` 算出，写入膝关节的 `qfrc_applied`。膝弯角由
-  髋、膝、趾关节三个刚体原点量得。
-- `simulate_position_hold` 在重力下保持导出的姿态，报告躯干高度变化、
-  着地的 geom、地面法向力之和，以及各执行器的均方根与峰值力矩。
-- 默认 MuJoCo body tree 由 `MujocoTopologySpec` / `MujocoBodySpec` 数据树
-  递归 emit，不再由 viewer-safe builder 手写 nested `<body>` XML 调用。
-- 导出四个 foot contact geoms、collision-enabled structural capsule geoms
-  和 ground plane。
-- 默认 MuJoCo GUI 模型把 `mass_model.py` / `pygame_mass_viewer.py` 同源的
-  `MassModel.elements` 分配到 live articulated bodies 上，而不是把总质量
-  lump 到 root body。
-- 用 COM 投影和支撑脚端位置求 quasi-static normal reaction proxy。
-- `contact_loadcases.csv` 来自 MuJoCo `mj_contactForce` contact samples，采样时带关节位置保持与膝部弹簧，
-  机体是站着的；准静态 proxy 另存为 `quasi_static_contact_proxy.csv`。
-- 两个关节共点处（髋外展与髋俯仰、颈偏航与颈俯仰）的连杆与祖父刚体之间不计接触，
-  否则连杆起点嵌在机体几何里，会产生几百牛的虚假接触力。
-- 输出 FEM feedback load-case CSV。
-- 可选尝试 Python `mujoco` smoke simulation，同样带位置保持与弹簧。
+三种运动由易到难，每一种都建立在前一种成立的基础上。
 
-当前 MuJoCo 不覆盖：
+### 4.1 站立
 
-- closed-loop balance controller（位置保持只是逐关节 PD，不做平衡）
-- real gait dynamics
-- actuator current / thermal state integration
-- frictional tangential force solve
-- collision-rich CAD geometry
-- measured hip bearing spacing / servo housing geometry
-- arbitrary robot topology loaded from an external schema
-- MuJoCo-to-FEM automatic load application
-- proof that the robot can walk
+目标是导出时的站姿，保持不动（`simulate_position_hold`）。结果：只有四只脚着地，地面法向力合计 28.62 N，等于体重。膝的并联弹簧接走了前膝的大部分静载：前膝执行器的均方根力矩有弹簧时为 0.03 N·m，去掉弹簧为 0.33 N·m。
 
-## Entry Point
+### 4.2 行走
 
-回放用的命令都在这里，全部打开 MuJoCo 的原生窗口，关掉窗口即结束。
+目标是 a 规划的逐帧关节角，在帧之间线性插值（`simulate_trajectory`）。只有通过 a 的逐帧可行性检查的轨迹才会被执行；小跑在摆动时只有一条对角线支撑，必然通不过支撑多边形这一项，所以对小跑只放行这一项。
+
+| 走法 | 做法 | 计划前进 | 实际前进 | 机体最大倾斜 |
+| --- | --- | --- | --- | --- |
+| 静步，2 个周期 | 每次只抬一条腿，抬腿前先把质心移进其余三足的三角形 | 60 mm | 56.1 mm | 1.9° |
+| 对角小跑，4 个周期 | 对角两腿同时摆动，机体匀速前移 | 120 mm | 117.8 mm | 1.7° |
+
+两种走法全程都只有足端着地。步长 30 mm、抬脚 20 mm、小跑的摆动 0.15 s 与四足着地 0.05 s 写在 `view_mujoco.py` 顶部的常量里。
+
+### 4.3 原地起跳
+
+起跳没有现成的轨迹，由 `simulate_jump` 分阶段给目标：
+
+1. 站稳，然后慢慢下蹲到给定深度并停住。
+2. 把所有腿关节的目标一下子设为伸直，位置保持的刚度提到 400 N·m/rad，让每个执行器都顶在力矩–转速线上。
+3. 四只脚全部离地后，腿保持伸直，直到质心过了最高点。
+4. 目标换回站姿，落地。
+
+跳高按腾空期间质心的最高点相对站立时质心的升高计。落地之后机体还能靠伸直腿升高一些，那是站高，不计入跳高。
+
+| 下蹲 | 跳高 | 相对髋高（225 mm） | 落地 |
+| --- | --- | --- | --- |
+| 40 mm（默认） | 130 mm | 0.58 倍 | 只有足端着地 |
+| 60 mm | 221 mm | 0.98 倍 | 摔倒 |
+
+落地目前没有缓冲控制，只是回到站姿硬接，所以跳得越高越容易摔。
+
+`JumpController` 是同一套阶段逻辑的回调版本，供 MuJoCo 窗口使用；它落地后歇 1.5 s 再跳，可以反复看。
+
+## 5. 干涉检查
+
+第 4 节确认了机体做得出这些动作，但连杆在模型里只是细杆，执行器是有体积的。这一节检查执行器的包络会不会相撞。
+
+检查用的是模型的一个副本（`interference_model`）：只让包络之间能接触，并且父子刚体之间、以及 2.3 里被排除的刚体对也一并检查，因为真实的干涉恰恰常发生在这些相邻的刚体之间。
+
+检查分三层，范围由宽到窄：
+
+| 层 | 检查的姿态 | 工具 | 结果 |
+| --- | --- | --- | --- |
+| 关节全行程 | 在关节限位内均匀抽样，默认 20000 个 | `sweep_actuator_interference` | 只剩一对：同侧前趾与后趾的执行器，约占 0.1% 的姿态 |
+| 规划出的每一帧 | a 的逐帧可行性检查 | a 的 `actuator_interference` 一项 | 上面这一对被拦住；静步与小跑全程的最小间隙约 16 cm |
+| 仿真里实际走到的每个姿态 | 每 4 ms 检查一次 | `InterferenceMonitor`，作为仿真的逐步回调 | 站立、静步、小跑、起跳均为 0 对 |
+
+剩下的那一对出现在前腿后摆、后腿前摆、两腿又都接近伸直的时候。它是两条腿的组合约束，收窄任何一个关节的限位都会把站立或下蹲的行程一起砍掉，所以交给后两层由运动来避开。布置规则本身写在 a 的 README 里。
+
+## 6. 交给 c 的载荷
+
+前面几节的仿真里，地面反力和执行器出力都是算出来的。这一节把它们的峰值写成文件，这是 b 对 c 的输出，也是顶层设计里载荷环的起点。
+
+`PeakLoadRecorder` 作为仿真的逐步回调，记录每只脚在地面反力最大那一刻的力矢量、每个执行器的峰值力矩、每根绳的峰值张力。`export_motion_loads` 对站立、静步、小跑、起跳各跑一遍，写出两个文件：
+
+| 文件 | 内容 |
+| --- | --- |
+| `motion_foot_loadcases.csv` | 每种运动、每只脚一行：力矢量（世界坐标，作用在足端节点 `<腿>_toe_endpoint` 上）、大小、相当于几倍体重 |
+| `motion_actuator_loads.csv` | 每种运动、每个关节一行：执行器峰值力矩、绳的峰值张力 |
+
+当前的数值：
+
+| 运动 | 足端地面反力峰值 | 相当于体重 | 执行器力矩峰值 |
+| --- | --- | --- | --- |
+| 站立 | 7.4 N | 0.26 倍 | 0.46 N·m（腰俯仰） |
+| 静步 | 17.5 N | 0.61 倍 | 0.78 N·m（后趾） |
+| 小跑 | 45.3 N | 1.58 倍 | 1.59 N·m（后趾） |
+| 起跳 | 138.4 N | 4.84 倍 | 5.50 N·m（顶到 AKE40-6 的堵转力矩） |
+
+站立时四足反力之和等于体重，这一条有测试把关。起跳一行的峰值出现在落地。
+
+这两个文件目前只是写出来，c 还没有读它们。
+
+## 7. 命令
+
+所有命令都先把模型重新生成到 `artifacts/mujoco/mujoco_viewer/`。
+
+打开 MuJoCo 窗口的：
 
 | 想看什么 | 命令 |
 | --- | --- |
-| 站立（位置保持加膝部弹簧） | `uv run python -m src.components.b_mujoco_sim.view_mujoco` |
+| 站立 | `uv run python -m src.components.b_mujoco_sim.view_mujoco` |
 | 静步，默认 2 个周期 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --walk` |
 | 对角小跑，4 个周期 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --walk --gait trot --cycles 4` |
 | 原地起跳，反复跳，终端里打印每次的跳高 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --jump` |
 | 深蹲 60 mm 再起跳 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --jump --crouch-mm 60` |
-| 蹬完全程再离地（各关节按最慢的那个同步） | `uv run python -m src.components.b_mujoco_sim.view_mujoco --jump --crouch-mm 60 --full-stroke` |
-| 假设膝、趾的绳传动 6 倍增速（不改机体描述） | `uv run python -m src.components.b_mujoco_sim.view_mujoco --jump --crouch-mm 40 --cable-speedup 6` |
 | 不加任何控制，滑块是原始力矩 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --no-hold` |
 
-走路的两条走完之后机体停在最后一帧继续站着。起跳的几条会先花几秒钟解下蹲与伸展姿态，然后开窗口；落地后歇 1.5 s 再跳，一直重复。
-在任何一条 `--jump` 命令后面加 `--record`，就不开窗口：只仿真一次，打印完整数据，并录成 `artifacts/mujoco/mujoco_viewer/jump.gif`。
+不开窗口的：
 
-`--cycles N` 改周期数，两种走法都适用；`--crouch-mm N` 改起跳前的下蹲深度（默认 40）；`--cable-speedup N` 是"假如"开关，只在这一次运行里把膝和趾的绕线轮放大到关节滑轮的 N 倍。
-步长 30 mm、抬脚 20 mm、小跑的摆动 0.15 s 与四足着地 0.05 s 写在 `view_mujoco.py` 顶部的常量里。执行器的蓝色包络在 geom group 2，窗口里按 `2` 开关；窗口里按空格暂停，按退格键复位。
+| 做什么 | 命令 |
+| --- | --- |
+| 把四种运动的峰值载荷写给结构分析（第 6 节） | `uv run python -m src.components.b_mujoco_sim.view_mujoco --loads` |
+| 在关节全行程内扫执行器干涉（第 5 节） | `uv run python -m src.components.b_mujoco_sim.view_mujoco --interference` |
+| 仿真一次起跳，打印完整数据并录成 `jump.gif` | `uv run python -m src.components.b_mujoco_sim.view_mujoco --jump --record` |
 
-Open the default MuJoCo stand model directly in MuJoCo's native GUI:
+选项：
 
-```bash
-uv run python -m src.components.b_mujoco_sim.view_mujoco
-```
+| 选项 | 作用 |
+| --- | --- |
+| `--cycles N` | 行走的周期数 |
+| `--gait crawl\|trot` | 走法，默认静步 |
+| `--crouch-mm N` | 起跳前的下蹲深度，默认 40 |
+| `--full-stroke` | 起跳时各关节按最慢的那个同步，脚踩到腿伸直才离地 |
+| `--cable-speedup N` | 假设膝、趾的绕线轮是关节滑轮的 N 倍，只影响这一次运行，不改机体描述 |
+| `--poses N` | 干涉扫描抽样的姿态数，默认 20000 |
 
-Walk a static crawl (two cycles, 30 mm steps) instead of standing still:
+窗口里：空格暂停，退格键复位，`2` 开关执行器包络。走路的两条走完后机体停在最后一帧继续站着。
 
-```bash
-uv run python -m src.components.b_mujoco_sim.view_mujoco --walk
-```
+## 8. 另一个入口：准静态接触表
 
-Trot (diagonal pairs, not statically stable) instead of crawling:
-
-```bash
-uv run python -m src.components.b_mujoco_sim.view_mujoco --walk --gait trot --cycles 4
-```
-
-The walk is a's `crawl_walk` primitive tracked open loop: joint-space PD toward the interpolated IK frames,
-with the knee springs and cable drives active. There is no balance feedback; the plan itself keeps the
-COM inside the support triangle. `mujoco_contact.simulate_trajectory` runs the same thing headless and
-reports displacement, tilt, stray ground contacts, actuator torques and cable tensions.
-
-It refreshes the default MuJoCo MJCF in `artifacts/mujoco/mujoco_viewer/` and
-opens MuJoCo's viewer with every joint held at the exported pose, so the body
-stands under gravity. While the hold is active it writes the control values, so
-the control sliders show the hold torques. Pass `--no-hold` to open the model
-with raw torque sliders instead. The launcher exports
-a gravity-on GUI inspection model with four real foot contact geoms on the
-ground plane. Visible structural capsules are also collision-enabled. It does
-not use invisible foot-anchor bodies or foot-pin equalities. The control panel
-intentionally contains only joints wired to visible articulated geometry; there
-are no payload balls, joint marker balls, or detached fake sliders in the
-default viewer model. Its inertials are distributed from Basic motion
-`MassModel.elements`: body shells, payload/electronics, actuators, links, foot
-pads, neck, and jaws are assigned to the corresponding live MuJoCo bodies.
-
-Expected outputs:
-
-```text
-mujoco_model.xml
-mujoco_model.mjcf
-contact_loadcases.csv
-quasi_static_contact_proxy.csv
-fem_feedback_loadcases.csv
-mujoco_mujoco_contact_summary.yaml
-```
-
-`mujoco_model.mjcf` is the MuJoCo description alias for the same MJCF XML
-content. MuJoCo no longer writes a `.mjsd` alias because that extension was
-only the same XML under a misleading name.
-
-## Contact Proxy
-
-`contact_loadcases.csv` is sampled from MuJoCo after loading the exported MJCF.
-Each row is one MuJoCo contact point at one simulation step, with geom/body
-names, contact position, contact-frame normal/tangential force components, and
-the contact friction coefficient.
-
-`quasi_static_contact_proxy.csv` is still written separately. For each IK control
-frame, MuJoCo solves a small quasi-static support problem:
-
-```text
-sum(Fz_i)       = mass * gravity
-sum(Fz_i * x_i) = mass * gravity * COM_x
-sum(Fz_i * y_i) = mass * gravity * COM_y
-Fz_i >= 0
-```
-
-This produces candidate normal reactions at support feet. It is deliberately
-not a dynamic contact solve. Tangential force is currently zero, so friction
-utilization is only a placeholder field.
-
-Frames with COM outside the support polygon or high force-balance residual are
-marked not statically solvable.
-
-## FEM Feedback
-
-`fem_feedback_loadcases.csv` writes one row per nonzero support reaction:
-
-```text
-fem_node = <leg>_toe_endpoint
-force_z_n  = contact normal force
-source     = mujoco_quasi_static_contact_proxy
-```
-
-These rows are candidate inputs for later FEM no-gravity structural replay.
-They are not automatically applied to FEM, and they should not be mixed into
-the FEM native torque-replay case without an explicit load-case policy.
-
-## Relationship To Earlier Stages
-
-MuJoCo reuses:
-
-- `vendor/reference/urdf/chihuahua/lists.md` for geometry and joint limits.
-- `mass_model.py` for mass, COM and inertia.
-- `z_common/rod_graph.py` for whole-body rod/capsule topology.
-- `ik_control.py` for trajectory frames and support-leg state.
-
-The loop is:
-
-```text
-IK control pose / command
- -> MuJoCo contact proxy / MuJoCo XML
- -> contact or simulation failure
- -> update Basic motion mass / torque
- -> update FEM structural load case
- -> update IK control control limits
- -> MuJoCo again
-```
-
-## Acceptance
-
-The MuJoCo first-light acceptance command is:
+`mujoco_contact.py` 自己也有一个命令行入口，它比上面的运动仿真早，做的事更窄：对 a 的一个运动基元，逐帧用质心投影和支撑足的位置解一个准静态的支撑反力问题。
 
 ```bash
-uv run python -m unittest ci/test_mujoco_contact.py
+uv run python -m src.components.b_mujoco_sim.mujoco_contact --out-dir artifacts/mujoco/mujoco_contact --run-mujoco
 ```
 
-The full repo test suite should also pass:
+```text
+ΣFz_i         = 质量 × g
+ΣFz_i · x_i   = 质量 × g × 质心_x
+ΣFz_i · y_i   = 质量 × g × 质心_y
+Fz_i ≥ 0
+```
+
+| 输出 | 内容 |
+| --- | --- |
+| `mujoco_model.xml`、`mujoco_model.mjcf` | 同一份 MJCF，两个扩展名 |
+| `quasi_static_contact_proxy.csv` | 上面这个准静态问题的逐帧解；质心出了支撑多边形或残差偏大的帧标为不可解 |
+| `fem_feedback_loadcases.csv` | 每个非零支撑反力一行，作用在 `<腿>_toe_endpoint` 上。只有法向力，切向力为零 |
+| `contact_loadcases.csv` | 机体在位置保持下站着时，MuJoCo 的逐步接触力采样 |
+| `mujoco_smoke.csv` | 加 `--run-mujoco` 时写出：一小段带位置保持的仿真里，根部高度与接触点数 |
+| `mujoco_mujoco_contact_summary.yaml` | 汇总 |
+
+它给的是静力估计，第 6 节给的是运动中的峰值。两者的足端节点命名相同，c 可以用同一种方式读。
+
+## 9. 代码与测试
+
+| 文件 | 内容 |
+| --- | --- |
+| `mujoco_contact.py` | 模型生成（第 2 节）、位置保持（第 3 节）、站立、轨迹跟踪与起跳的仿真（第 4 节）、干涉检查（第 5 节）、载荷记录与导出（第 6 节）、准静态接触表（第 8 节） |
+| `view_mujoco.py` | 默认模型与默认运动的参数、MuJoCo 窗口、第 7 节的全部命令 |
+
+```bash
+uv run python -m unittest ci/test_view_mujoco.py ci/test_mujoco_contact.py
+```
 
 ```bash
 uv run python -m unittest discover -s ci
 ```
 
+仿真出错时直接抛异常，不把错误记进结果后继续。
 
-----
+## 10. 范围之外
 
-
-## MuJoCo: CAD And Control In MuJoCo
-
-MuJoCo XML export、foot contact geometry、准静态支撑反力 proxy 和
-FEM feedback load-case table；闭环 balance 和真实动态步态仍是后续工作。
-
-MuJoCo 模型需要包含：
-
-```text
-link geometry
-realistic mass
-realistic inertia
-joint axes
-joint limits
-actuator torque limits
-actuator velocity limits
-contact geometry
-foot friction
-battery / electronics lumped mass
-controller loop
-```
-
-这一阶段验证：
-
-```text
-能否站立
-能否低速移动
-能否抬腿
-能否转身
-摔倒模式是什么
-哪些关节 torque 经常饱和
-哪些姿态让 COM 变危险
-脚端接触是否稳定
-控制是否依赖不现实的 actuator performance
-```
-
-MuJoCo 结果可能会推翻前面的设计，因此阶段 4 之后还要回到阶段 1/2/3：
-
-```text
-MuJoCo failure
- -> update load case
- -> update FEM / CAD
- -> update mass / inertia
- -> update IK / control
- -> simulate again
-```
+- 平衡反馈。位置保持不知道机体在倾倒；行走靠轨迹本身稳定，落地没有缓冲。
+- 执行器的电流与发热。力矩–转速线之外没有热模型，持续力矩只在事后与均方根力矩比较。
+- 绳的摩擦、伸长，以及头爪的绳经过颈关节时的耦合。
+- 连杆与壳体的真实外形。连杆是细胶囊体，只有执行器有体积。
+- 电池与电子件的体积。它们有质量，但没有包络，不参与干涉检查。
+- c 对第 6 节两个文件的读取与加载。

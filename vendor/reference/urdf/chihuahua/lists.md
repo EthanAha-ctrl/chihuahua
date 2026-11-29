@@ -75,7 +75,7 @@
 | joint_ranges_deg.hip_ab.visual_tuning | false | boolean |
 | joint_ranges_deg.hip_ab.bias_deg | 0.0 | number |
 | joint_ranges_deg.hip_ab.amp_deg | 24.0 | number |
-| joint_ranges_deg.hip_ab.min_deg | -32.0 | number |
+| joint_ranges_deg.hip_ab.min_deg | -8.0 | number |
 | joint_ranges_deg.hip_ab.max_deg | 32.0 | number |
 | joint_ranges_deg.hip_pitch.visual_tuning | false | boolean |
 | joint_ranges_deg.hip_pitch.bias_deg | 0.0 | number |
@@ -111,17 +111,20 @@
 | build.elastomer_material | tpu_95a | string |
 | build.actuators.waist_yaw | CubeMars AKE40-6 | string |
 | build.actuators.waist_pitch | CubeMars AKE40-6 | string |
-| build.actuators.hip_ab | Feetech STS3215 (12 V) | string |
-| build.actuators.hip_pitch | CubeMars AKE40-6 | string |
-| build.actuators.knee_bend | CubeMars AKE40-6 | string |
-| build.actuators.toe_bend | CubeMars AKE40-6 | string |
+| build.actuators.front_hip_ab | Feetech STS3215 (12 V) | string |
+| build.actuators.rear_hip_ab | Feetech STS3215 (12 V) | string |
+| build.actuators.front_hip_pitch | CubeMars AKE40-6 | string |
+| build.actuators.rear_hip_pitch | CubeMars AKE40-6 | string |
+| build.actuators.front_knee_bend | CubeMars AKE40-6 | string |
+| build.actuators.rear_knee_bend | CubeMars AKE40-6 | string |
+| build.actuators.front_toe_bend | CubeMars AKE40-6 | string |
+| build.actuators.rear_toe_bend | CubeMars AKE40-6 | string |
 | build.actuators.neck_yaw | Feetech STS3215 (12 V) | string |
 | build.actuators.neck_pitch | Feetech STS3215 (12 V) | string |
 | build.actuators.head_claw | Feetech STS3215 (12 V) | string |
-| build.actuator_mounts.hip_ab_gap_m | 0.002 | number |
+| build.actuator_mounts.clearance_m | 0.002 | number |
 | build.actuator_mounts.knee_along_thigh | 0.54 | number |
-| build.actuator_mounts.toe_along_shank | 0.5 | number |
-| build.actuator_mounts.neck_pitch_along_neck | 0.5 | number |
+| build.actuator_mounts.toe_along_shank | 0.7 | number |
 | build.tendons.knee_bend.joint_pulley_radius_m | 0.012 | number |
 | build.tendons.knee_bend.spool_radius_m | 0.012 | number |
 | build.tendons.knee_bend.routing | loop | string |
@@ -152,13 +155,13 @@
 | build.electronics.connectors.placement_m.x | 0.0 | number |
 | build.electronics.connectors.placement_m.y | 0.0 | number |
 | build.electronics.connectors.placement_m.z | 0.205 | number |
-| build.knee_spring.front.stiffness_n_per_m | 1844.4 | number |
+| build.knee_spring.front.stiffness_n_per_m | 1827.1 | number |
 | build.knee_spring.front.equilibrium_deg | 10.0 | number |
 | build.knee_spring.front.offset_m | 0.0 | number |
 | build.knee_spring.front.cam_a_m | 0.02333 | number |
 | build.knee_spring.front.cam_b_m | 0.01167 | number |
 | build.knee_spring.front.cam_phi0_deg | 0.0 | number |
-| build.knee_spring.rear.stiffness_n_per_m | 1196.9 | number |
+| build.knee_spring.rear.stiffness_n_per_m | 1207.7 | number |
 | build.knee_spring.rear.equilibrium_deg | 20.626 | number |
 | build.knee_spring.rear.offset_m | 0.0 | number |
 | build.knee_spring.rear.cam_a_m | 0.01917 | number |

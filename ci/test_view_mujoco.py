@@ -95,8 +95,7 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         )
         for name, rms in result.rms_torque_nm.items():
             joint = name.removesuffix("_motor")
-            joint_type = mass_model.joint_type_for_name(joint)
-            continuous = catalog.actuators[catalog.actuator_assignments[joint_type]].continuous_torque_nm
+            continuous = mass_model.actuator_for_joint(catalog, joint).continuous_torque_nm
             self.assertLess(rms, continuous, name)
 
     def test_default_launcher_case_draws_every_actuator_envelope(self):
@@ -117,7 +116,7 @@ class ViewMujocoLauncherTest(unittest.TestCase):
             # Visual only: no contact.
             self.assertEqual(int(model.geom_contype[geom]), 0, joint)
             self.assertEqual(int(model.geom_conaffinity[geom]), 0, joint)
-            actuator = catalog.actuators[catalog.actuator_assignments[mass_model.joint_type_for_name(joint)]]
+            actuator = mass_model.actuator_for_joint(catalog, joint)
             shape, size = mass_model.actuator_envelope_size(actuator)
             if shape == "cylinder":
                 self.assertEqual(int(model.geom_type[geom]), int(mujoco.mjtGeom.mjGEOM_CYLINDER), joint)
@@ -156,8 +155,7 @@ class ViewMujocoLauncherTest(unittest.TestCase):
             **description.catalog_selection(),
         )
         for name, peak in result.peak_torque_nm.items():
-            joint_type = mass_model.joint_type_for_name(name.removesuffix("_motor"))
-            limit = catalog.actuators[catalog.actuator_assignments[joint_type]].max_torque_nm
+            limit = mass_model.actuator_for_joint(catalog, name.removesuffix("_motor")).max_torque_nm
             self.assertLess(peak, limit, name)
 
     def test_default_model_trots_four_cycles_without_falling(self):
@@ -229,6 +227,121 @@ class ViewMujocoLauncherTest(unittest.TestCase):
             self.assertAlmostEqual(rise, reference.apex_com_rise_m, delta=0.2 * reference.apex_com_rise_m)
             self.assertGreater(speed, 0.5 * reference.takeoff_speed_m_s)
 
+    def test_no_actuators_interfere_except_same_side_feet_brought_together(self):
+        case = view_mujoco.build_default_case()
+        sweep = mujoco_contact.sweep_actuator_interference(case.mjcf_path, poses=20000, seed=0)
+        self.assertEqual(sweep.stance_pairs, ())
+        # The one overlap left inside the joint limits: the toe actuators of a front and a rear
+        # leg on the same side, when the front leg swings back and the rear leg forward with both
+        # legs straight. Independent joint limits cannot exclude it without cutting the crouch.
+        allowed = {
+            ("front_left_toe_bend", "rear_left_toe_bend"),
+            ("front_right_toe_bend", "rear_right_toe_bend"),
+        }
+        self.assertTrue({(p.first, p.second) for p in sweep.pairs} <= allowed, sweep.pairs)
+        for pair in sweep.pairs:
+            self.assertLess(pair.pose_fraction, 0.005)
+
+    def test_interference_check_sees_pairs_that_physics_contact_skips(self):
+        case = view_mujoco.build_default_case()
+        model = mujoco_contact.interference_model(case.mjcf_path)
+        data = mujoco.MjData(model)
+
+        def overlapping(pose_deg):
+            mujoco.mj_resetData(model, data)
+            for joint, degrees in pose_deg.items():
+                joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint)
+                data.qpos[model.jnt_qposadr[joint_id]] = np.radians(degrees)
+            mujoco.mj_kinematics(model, data)
+            mujoco.mj_collision(model, data)
+            return {
+                tuple(sorted(mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, int(g)).removesuffix("_envelope")
+                             for g in (data.contact[i].geom1, data.contact[i].geom2)))
+                for i in range(data.ncon) if data.contact[i].dist < -2.0e-4
+            }
+
+        self.assertEqual(overlapping({}), set())
+        # Legs pulled inward far past the adduction limit: left and right legs, on separate bodies.
+        crossed = overlapping({"front_left_hip_ab": -30.0, "front_right_hip_ab": -30.0})
+        self.assertIn(("front_left_knee_bend", "front_right_knee_bend"), crossed)
+        # Knee folded far past its limit: thigh and shank are parent and child, which MuJoCo's
+        # physics contact would filter out.
+        folded = overlapping({"front_left_knee_bend": 140.0})
+        self.assertIn(("front_left_knee_bend", "front_left_toe_bend"), folded)
+
+    def test_standing_walking_and_jumping_bring_no_actuators_together(self):
+        case = view_mujoco.build_default_case()
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        for gait, cycles in (("crawl", 1), ("trot", 2)):
+            monitor = mujoco_contact.InterferenceMonitor(case.mjcf_path)
+            mujoco_contact.simulate_trajectory(
+                case.mjcf_path, view_mujoco.build_default_walk(cycles, gait).frames, on_step=monitor)
+            self.assertGreater(monitor.checked_poses, 100)
+            self.assertEqual(monitor.pairs, {}, gait)
+        monitor = mujoco_contact.InterferenceMonitor(case.mjcf_path)
+        mujoco_contact.simulate_jump(case.mjcf_path, description, view_mujoco.JUMP_CROUCH_DROP_M, on_step=monitor)
+        self.assertGreater(monitor.checked_poses, 100)
+        self.assertEqual(monitor.pairs, {})
+
+    def test_motion_loads_are_exported_for_the_structure(self):
+        import csv
+        import tempfile
+        from pathlib import Path
+
+        case = view_mujoco.build_default_case()
+        with tempfile.TemporaryDirectory() as tmp:
+            recorders = view_mujoco.export_motion_loads(case.mjcf_path, Path(tmp))
+            with (Path(tmp) / "motion_foot_loadcases.csv").open(newline="", encoding="utf-8") as handle:
+                foot_rows = list(csv.DictReader(handle))
+            with (Path(tmp) / "motion_actuator_loads.csv").open(newline="", encoding="utf-8") as handle:
+                actuator_rows = list(csv.DictReader(handle))
+        self.assertEqual({row["motion"] for row in foot_rows}, {"stand", "crawl_walk", "trot_walk", "jump"})
+        self.assertEqual(len(foot_rows), 16)
+        self.assertEqual(len(actuator_rows), 4 * 21)
+        weight = case.ik_case.frames[0].model.total_mass_kg * mujoco_contact.GRAVITY_M_S2
+        # Standing: the four ground reactions point up and add up to the weight.
+        stand = [row for row in foot_rows if row["motion"] == "stand"]
+        self.assertAlmostEqual(sum(float(row["force_z_n"]) for row in stand), weight, delta=0.05 * weight)
+        self.assertTrue(all(float(row["force_z_n"]) > 0.0 for row in foot_rows))
+        # Faster motions load the feet harder; the jump (take-off and landing) is the worst.
+        peak = {motion: max(float(r["force_n"]) for r in foot_rows if r["motion"] == motion) for motion in recorders}
+        self.assertLess(peak["stand"], peak["crawl_walk"])
+        self.assertLess(peak["crawl_walk"], peak["trot_walk"])
+        self.assertLess(peak["trot_walk"], peak["jump"])
+        self.assertGreater(peak["jump"], 2.0 * weight / 4.0)
+        # Cable-driven joints report a tension, the others none.
+        by_joint = {(row["motion"], row["joint"]): row for row in actuator_rows}
+        self.assertGreater(float(by_joint[("trot_walk", "rear_left_toe_bend")]["peak_cable_tension_n"]), 0.0)
+        self.assertEqual(float(by_joint[("trot_walk", "rear_left_hip_pitch")]["peak_cable_tension_n"]), 0.0)
+
+    def test_front_and_rear_legs_can_carry_different_actuators(self):
+        import tempfile
+        from pathlib import Path
+
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        self.assertEqual(set(description.build.actuators), set(mass_model.ACTUATOR_SLOTS))
+        description.build.actuators["rear_knee_bend"] = "CubeMars AKE50-8"
+        catalog = mass_model.load_catalog(
+            mass_model.DEFAULT_MATERIALS_PATH,
+            mass_model.DEFAULT_ACTUATORS_PATH,
+            mass_model.DEFAULT_BATTERIES_PATH,
+            **description.catalog_selection(),
+        )
+        self.assertEqual(mass_model.actuator_for_joint(catalog, "rear_left_knee_bend").name, "CubeMars AKE50-8")
+        self.assertEqual(mass_model.actuator_for_joint(catalog, "front_left_knee_bend").name, "CubeMars AKE40-6")
+        with tempfile.TemporaryDirectory() as tmp:
+            case = mujoco_contact.build_mujoco_case(
+                description, catalog, out_dir=Path(tmp), primitive="stand", frame_count=1, duration_s=1.0,
+                waist_yaw_deg=0.0, waist_pitch_deg=0.0, swing_leg="front_left", step_length_m=0.04,
+                step_height_m=0.025, min_torque_margin=1.0, min_joint_limit_margin_deg=1.0, ik_tolerance_m=1e-4,
+                friction_coeff=mujoco_contact.DEFAULT_FOOT_FRICTION, run_mujoco=False, mujoco_duration_s=0.02,
+            )
+            model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
+        rear = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, "rear_left_knee_bend_motor")
+        front = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, "front_left_knee_bend_motor")
+        self.assertAlmostEqual(float(model.actuator_ctrlrange[rear, 1]), 7.5, places=9)
+        self.assertAlmostEqual(float(model.actuator_ctrlrange[front, 1]), 5.5, places=9)
+
     def test_actuator_torque_falls_linearly_to_zero_at_the_no_load_speed(self):
         case = view_mujoco.build_default_case()
         model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
@@ -245,7 +358,7 @@ class ViewMujocoLauncherTest(unittest.TestCase):
             mass_model.DEFAULT_BATTERIES_PATH,
             **description.catalog_selection(),
         )
-        knee_actuator = catalog.actuators[catalog.actuator_assignments["knee_bend"]]
+        knee_actuator = mass_model.actuator_for_joint(catalog, "front_left_knee_bend")
         self.assertAlmostEqual(no_load, float(knee_actuator.properties["max_speed_rad_s"]), places=6)
         self.assertAlmostEqual(stall, knee_actuator.max_torque_nm, places=9)
         for fraction, expected in ((0.0, stall), (0.5, 0.5 * stall), (1.0, 0.0), (1.5, -0.5 * stall)):
@@ -385,6 +498,7 @@ class ViewMujocoLauncherTest(unittest.TestCase):
             "front_left_toe_body",
             "rear_right_hip_ab_body",
             "rear_right_hip_pitch_body",
+            "neck_yaw_body",
             "neck_pitch_body",
             "head_upper_jaw_body",
             "head_lower_jaw_body",
@@ -404,8 +518,8 @@ class ViewMujocoLauncherTest(unittest.TestCase):
             **description.catalog_selection(),
         )
 
-        def actuator_mass(joint_type):
-            return catalog.actuators[catalog.actuator_assignments[joint_type]].mass_kg
+        def actuator_mass(joint):
+            return mass_model.actuator_for_joint(catalog, joint).mass_kg
 
         # Each waist body carries at least its own actuator.
         self.assertGreaterEqual(body_masses["waist_yaw_body"], actuator_mass("waist_yaw"))
@@ -413,14 +527,17 @@ class ViewMujocoLauncherTest(unittest.TestCase):
 
         # Each actuator rides on the link before its joint: hip pitch on the abduction link,
         # knee on the thigh, toe on the shank. The toe link carries only itself and the pad.
-        self.assertGreaterEqual(body_masses["front_left_hip_ab_body"], actuator_mass("hip_pitch") - 1e-9)
-        self.assertGreaterEqual(body_masses["front_left_hip_pitch_body"], actuator_mass("knee_bend") - 1e-9)
-        self.assertGreaterEqual(body_masses["front_left_knee_body"], actuator_mass("toe_bend") - 1e-9)
+        self.assertGreaterEqual(body_masses["front_left_hip_ab_body"], actuator_mass("front_left_hip_pitch") - 1e-9)
+        self.assertGreaterEqual(body_masses["front_left_hip_pitch_body"], actuator_mass("front_left_knee_bend") - 1e-9)
+        self.assertGreaterEqual(body_masses["front_left_knee_body"], actuator_mass("front_left_toe_bend") - 1e-9)
         self.assertGreater(body_masses["front_left_toe_body"], 0.008)
-        self.assertLess(body_masses["front_left_toe_body"], actuator_mass("toe_bend"))
-        self.assertGreaterEqual(body_masses["rear_right_hip_ab_body"], actuator_mass("hip_pitch") - 1e-9)
-        self.assertGreaterEqual(body_masses["rear_right_hip_pitch_body"], actuator_mass("knee_bend") - 1e-9)
-        self.assertGreater(body_masses["neck_pitch_body"], 0.02)
+        self.assertLess(body_masses["front_left_toe_body"], actuator_mass("front_left_toe_bend"))
+        self.assertGreaterEqual(body_masses["rear_right_hip_ab_body"], actuator_mass("rear_right_hip_pitch") - 1e-9)
+        self.assertGreaterEqual(body_masses["rear_right_hip_pitch_body"], actuator_mass("rear_right_knee_bend") - 1e-9)
+        # The neck pitch actuator rides on the yaw link; the pitching neck link carries only itself.
+        self.assertGreater(body_masses["neck_pitch_body"], 0.003)
+        self.assertLess(body_masses["neck_pitch_body"], actuator_mass("neck_pitch"))
+        self.assertGreaterEqual(body_masses["neck_yaw_body"], actuator_mass("neck_pitch") - 1e-9)
         self.assertGreater(body_masses["head_upper_jaw_body"], 0.003)
         self.assertGreater(body_masses["head_lower_jaw_body"], 0.003)
 

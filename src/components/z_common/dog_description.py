@@ -87,11 +87,10 @@ class ViewerDescription:
 
 
 # Where the actuators sit, as design parameters:
-#   hip_ab_gap_m           clearance between the hip abduction actuator and the hip pitch actuator
-#   knee_along_thigh       position of the knee actuator along the thigh (0 = hip, 1 = knee)
-#   toe_along_shank        position of the toe actuator along the shank (0 = knee, 1 = toe joint)
-#   neck_pitch_along_neck  position of the neck pitch actuator along the neck (0 = base, 1 = jaw hinge)
-ACTUATOR_MOUNT_FIELDS = ("hip_ab_gap_m", "knee_along_thigh", "toe_along_shank", "neck_pitch_along_neck")
+#   clearance_m       gap left between neighbouring actuators that are stacked or set side by side
+#   knee_along_thigh  position of the knee actuator along the thigh (0 = hip, 1 = knee)
+#   toe_along_shank   position of the toe actuator along the shank (0 = knee, 1 = toe joint)
+ACTUATOR_MOUNT_FIELDS = ("clearance_m", "knee_along_thigh", "toe_along_shank")
 
 
 @dataclass
