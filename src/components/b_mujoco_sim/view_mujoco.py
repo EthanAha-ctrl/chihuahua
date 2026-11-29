@@ -127,7 +127,7 @@ def launch_walk_viewer(mjcf_path: Path, walk: ik.IkCase) -> None:
         mj.set_mjcb_control(None)
 
 
-JUMP_CROUCH_DROP_M = 0.020
+JUMP_CROUCH_DROP_M = 0.040
 
 
 class GifRecorder:

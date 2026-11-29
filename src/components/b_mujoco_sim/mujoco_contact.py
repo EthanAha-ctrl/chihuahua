@@ -33,7 +33,7 @@ DEFAULT_FOOT_FRICTION = 0.90
 DEFAULT_FOOT_RADIUS_M = 0.012
 # Joint position hold: torque = kp * (target - q) - kd * qdot, clipped to each actuator's force range.
 # Chosen by sweep on the default stand model: stiffer gains (kp >= 40) chatter against the torque limits.
-DEFAULT_HOLD_KP_NM_PER_RAD = 25.0
+DEFAULT_HOLD_KP_NM_PER_RAD = 40.0
 DEFAULT_HOLD_KD_NM_S_PER_RAD = 0.4
 STATIC_RESIDUAL_FRACTION = 0.01
 
@@ -684,7 +684,9 @@ def add_default(root: ET.Element, friction_coeff: float) -> None:
         density="0",
         friction=f"{friction_coeff:.6g} 0.02 0.001",
         condim="3",
-        solref="0.02 1",
+        # Contact time constant 5 ms (the step is 2 ms). With MuJoCo's default 20 ms a standing
+        # foot sinks several millimetres into the ground, enough for the toe link to touch too.
+        solref="0.005 1",
         solimp="0.9 0.95 0.001",
     )
     ET.SubElement(default, "motor", ctrllimited="true")
@@ -2216,15 +2218,20 @@ class JumpController:
                 self.descending = not airborne
                 self._enter("flight", now)
         elif self.phase == "flight":
-            landed = self._feet_on_ground(data) > 0
+            touching = self._feet_on_ground(data) > 0
             if not self.descending:
-                self.apex = max(self.apex, com)
-                if landed or com < self.apex - 0.002:
+                if not touching:
+                    self.apex = max(self.apex, com)
+                # The legs stay extended until the body has clearly passed its apex. A foot
+                # brushing the ground in the first instants after lift-off is not a landing.
+                past_apex = com < self.apex - 0.002
+                back_down = touching and elapsed >= 0.05
+                if past_apex or back_down or elapsed >= 1.0:
                     self.descending = True
                     if self.on_jump is not None and self.standing_com is not None:
                         self.on_jump(self.apex - self.standing_com, self.takeoff_speed)
             target = self.stand_q if self.descending else self.extend_q
-            if self.descending and landed and elapsed >= 0.3:
+            if self.descending and touching and elapsed >= 0.3:
                 self._enter("stand", now)
         self.hold.target_qpos = target
         self.hold.apply(model, data, kp)

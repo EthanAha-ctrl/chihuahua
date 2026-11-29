@@ -113,8 +113,8 @@
 | build.actuators.waist_pitch | CubeMars AKE40-6 | string |
 | build.actuators.hip_ab | Feetech STS3215 (12 V) | string |
 | build.actuators.hip_pitch | CubeMars AKE40-6 | string |
-| build.actuators.knee_bend | Feetech STS3215 (12 V) | string |
-| build.actuators.toe_bend | Feetech STS3215 (12 V) | string |
+| build.actuators.knee_bend | CubeMars AKE40-6 | string |
+| build.actuators.toe_bend | CubeMars AKE40-6 | string |
 | build.actuators.neck_yaw | Feetech STS3215 (12 V) | string |
 | build.actuators.neck_pitch | Feetech STS3215 (12 V) | string |
 | build.actuators.head_claw | Feetech STS3215 (12 V) | string |
@@ -152,13 +152,13 @@
 | build.electronics.connectors.placement_m.x | 0.0 | number |
 | build.electronics.connectors.placement_m.y | 0.0 | number |
 | build.electronics.connectors.placement_m.z | 0.205 | number |
-| build.knee_spring.front.stiffness_n_per_m | 1468.6 | number |
+| build.knee_spring.front.stiffness_n_per_m | 1844.4 | number |
 | build.knee_spring.front.equilibrium_deg | 10.0 | number |
 | build.knee_spring.front.offset_m | 0.0 | number |
 | build.knee_spring.front.cam_a_m | 0.02333 | number |
 | build.knee_spring.front.cam_b_m | 0.01167 | number |
 | build.knee_spring.front.cam_phi0_deg | 0.0 | number |
-| build.knee_spring.rear.stiffness_n_per_m | 884.0 | number |
+| build.knee_spring.rear.stiffness_n_per_m | 1196.9 | number |
 | build.knee_spring.rear.equilibrium_deg | 20.626 | number |
 | build.knee_spring.rear.offset_m | 0.0 | number |
 | build.knee_spring.rear.cam_a_m | 0.01917 | number |

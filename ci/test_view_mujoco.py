@@ -187,18 +187,47 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
         jump = mujoco_contact.simulate_jump(case.mjcf_path, description, view_mujoco.JUMP_CROUCH_DROP_M)
         self.assertTrue(jump.took_off)
-        self.assertEqual(jump.non_foot_ground_contacts, ())
-        self.assertGreater(jump.airborne_time_s, 0.05)
-        # A few centimetres: a small fraction of the body height.
-        self.assertGreater(jump.apex_com_rise_m, 0.005)
-        self.assertLess(jump.apex_com_rise_m, 0.25 * description.viewer.body_z_m)
+        self.assertGreater(jump.airborne_time_s, 0.15)
+        # With quasi-direct-drive knees and toes it clears a good fraction of its own height.
+        self.assertGreater(jump.apex_com_rise_m, 0.4 * description.viewer.body_z_m)
+        self.assertLess(jump.apex_com_rise_m, 2.0 * description.viewer.body_z_m)
         self.assertLess(jump.crouch_reach_error_m, 1e-3)
+        # The landing is not controlled yet: the lower legs may touch down, but the trunk and
+        # the head must not.
+        for geom in jump.non_foot_ground_contacts:
+            self.assertTrue(geom.endswith("_link_live") and geom.startswith(("front_", "rear_")), geom)
 
-        # The torque is there; speed is what holds it down. Without the torque-speed limit the
-        # same push throws the body several times higher.
+        # Actuator speed still holds it down: without the torque-speed limit the same push
+        # throws the body higher.
         unlimited = mujoco_contact.simulate_jump(
             case.mjcf_path, description, view_mujoco.JUMP_CROUCH_DROP_M, speed_limited=False)
-        self.assertGreater(unlimited.apex_com_rise_m, 5.0 * jump.apex_com_rise_m)
+        self.assertGreater(unlimited.apex_com_rise_m, jump.apex_com_rise_m)
+
+    def test_jump_controller_for_the_viewer_matches_the_headless_jump(self):
+        case = view_mujoco.build_default_case()
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        poses = mujoco_contact.jump_poses(description, view_mujoco.JUMP_CROUCH_DROP_M)
+        reference = mujoco_contact.simulate_jump(
+            case.mjcf_path, description, view_mujoco.JUMP_CROUCH_DROP_M, poses=poses)
+
+        # Drive the controller through MuJoCo's control callback, as the viewer does.
+        model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
+        data = mujoco.MjData(model)
+        jumps = []
+        controller = mujoco_contact.JumpController(
+            model, data, poses, on_jump=lambda rise, speed: jumps.append((rise, speed)))
+        mujoco.set_mjcb_control(controller.apply)
+        try:
+            while data.time < 6.5:
+                mujoco.mj_step(model, data)
+        finally:
+            mujoco.set_mjcb_control(None)
+
+        # It jumps again and again, and each jump is as high as the headless one.
+        self.assertGreaterEqual(len(jumps), 2)
+        for rise, speed in jumps:
+            self.assertAlmostEqual(rise, reference.apex_com_rise_m, delta=0.2 * reference.apex_com_rise_m)
+            self.assertGreater(speed, 0.5 * reference.takeoff_speed_m_s)
 
     def test_actuator_torque_falls_linearly_to_zero_at_the_no_load_speed(self):
         case = view_mujoco.build_default_case()
@@ -209,7 +238,16 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         dof = int(model.jnt_dofadr[int(joint_ids[knee])])
         stall = float(model.actuator_ctrlrange[knee, 1])
         no_load = float(model.actuator_user[knee, 0])
-        self.assertAlmostEqual(no_load, 4.71, places=6)
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        catalog = mass_model.load_catalog(
+            mass_model.DEFAULT_MATERIALS_PATH,
+            mass_model.DEFAULT_ACTUATORS_PATH,
+            mass_model.DEFAULT_BATTERIES_PATH,
+            **description.catalog_selection(),
+        )
+        knee_actuator = catalog.actuators[catalog.actuator_assignments["knee_bend"]]
+        self.assertAlmostEqual(no_load, float(knee_actuator.properties["max_speed_rad_s"]), places=6)
+        self.assertAlmostEqual(stall, knee_actuator.max_torque_nm, places=9)
         for fraction, expected in ((0.0, stall), (0.5, 0.5 * stall), (1.0, 0.0), (1.5, -0.5 * stall)):
             data.qvel[:] = 0.0
             data.qvel[dof] = fraction * no_load / float(torque_per_ctrl[knee])

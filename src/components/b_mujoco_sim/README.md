@@ -27,7 +27,7 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
   jaw 和 lower jaw 由同一个 control 反向联动，对称开合。
 - 默认 actuator 是 MuJoCo torque motor。关节位置保持在 Python 侧完成：
   `torque = kp * (target - q) - kd * qdot`，再按各执行器的力矩上限限幅
-  （`position_hold_torques`，kp = 25 N·m/rad，kd = 0.4 N·m·s/rad）。
+  （`position_hold_torques`，kp = 40 N·m/rad，kd = 0.4 N·m·s/rad）。
 - 执行器外形包络：21 个执行器按 joint list 的 `envelope_shape` 与 `envelope_size_mm` 画成半透明的圆柱或长方体
   （geom group 2，名字为 `<关节>_envelope`）。只作显示，不参与接触，不带质量。位置取自质量模型的
   `mass_model.actuator_placements`，与执行器的质量点是同一处；可调的参数在机体描述的 `build.actuator_mounts.*`。
@@ -91,7 +91,7 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
 走路的两条走完之后机体停在最后一帧继续站着。起跳的几条会先花几秒钟解下蹲与伸展姿态，然后开窗口；落地后歇 1.5 s 再跳，一直重复。
 在任何一条 `--jump` 命令后面加 `--record`，就不开窗口：只仿真一次，打印完整数据，并录成 `artifacts/mujoco/mujoco_viewer/jump.gif`。
 
-`--cycles N` 改周期数，两种走法都适用；`--crouch-mm N` 改起跳前的下蹲深度（默认 20）；`--cable-speedup N` 是"假如"开关，只在这一次运行里把膝和趾的绕线轮放大到关节滑轮的 N 倍。
+`--cycles N` 改周期数，两种走法都适用；`--crouch-mm N` 改起跳前的下蹲深度（默认 40）；`--cable-speedup N` 是"假如"开关，只在这一次运行里把膝和趾的绕线轮放大到关节滑轮的 N 倍。
 步长 30 mm、抬脚 20 mm、小跑的摆动 0.15 s 与四足着地 0.05 s 写在 `view_mujoco.py` 顶部的常量里。执行器的蓝色包络在 geom group 2，窗口里按 `2` 开关；窗口里按空格暂停，按退格键复位。
 
 Open the default MuJoCo stand model directly in MuJoCo's native GUI:

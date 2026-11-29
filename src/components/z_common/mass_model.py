@@ -788,6 +788,14 @@ def actuator_placements(
         result[joint] = ActuatorPlacement(joint, joint_type, shape, size, np.array(center, dtype=float),
                                           normalized(long_axis), normalized(side_axis))
 
+    def place_on_link(joint: str, joint_type: str, center: np.ndarray, along: np.ndarray, across: np.ndarray) -> None:
+        """A box lies along the link; a disc-shaped actuator sits flat against it, axis across."""
+        shape, _size = spec(joint_type)
+        if shape == "cylinder":
+            place(joint, joint_type, center, across, along)
+        else:
+            place(joint, joint_type, center, along, across)
+
     place("waist_yaw", "waist_yaw", pose.yaw_joint, up, rear_left)
     place("waist_pitch", "waist_pitch", pose.pitch_joint, pose.front_left, pose.front_forward)
     pitch_shape, pitch_size = spec("hip_pitch")
@@ -801,19 +809,20 @@ def actuator_placements(
         clearance = (envelope_half_extent_m(pitch_shape, pitch_size, True)
                      + envelope_half_extent_m(ab_shape, ab_size, False) + mounts["hip_ab_gap_m"])
         place(f"{leg}_hip_ab", "hip_ab", chain.hip + toward_waist * clearance, toward_waist, outward)
-        place(f"{leg}_knee_bend", "knee_bend",
-              chain.hip + (chain.knee - chain.hip) * mounts["knee_along_thigh"], chain.knee - chain.hip, outward)
-        place(f"{leg}_toe_bend", "toe_bend",
-              chain.knee + (chain.toe_joint - chain.knee) * mounts["toe_along_shank"], chain.toe_joint - chain.knee, outward)
+        place_on_link(f"{leg}_knee_bend", "knee_bend",
+                      chain.hip + (chain.knee - chain.hip) * mounts["knee_along_thigh"], chain.knee - chain.hip, outward)
+        place_on_link(f"{leg}_toe_bend", "toe_bend",
+                      chain.knee + (chain.toe_joint - chain.knee) * mounts["toe_along_shank"],
+                      chain.toe_joint - chain.knee, outward)
     yaw_shape, yaw_size = spec("neck_yaw")
     claw_shape, claw_size = spec("head_claw")
     if claw_shape != "box" or yaw_shape != "box":
         raise ValueError("head claw placement expects box envelopes for the head_claw and neck_yaw actuators")
     place("neck_yaw", "neck_yaw", head.neck_origin - pose.front_forward * (0.5 * yaw_size[0]),
           pose.front_forward, pose.front_left)
-    place("neck_pitch", "neck_pitch",
-          head.neck_origin + (head.hinge - head.neck_origin) * mounts["neck_pitch_along_neck"],
-          head.hinge - head.neck_origin, pose.front_left)
+    place_on_link("neck_pitch", "neck_pitch",
+                  head.neck_origin + (head.hinge - head.neck_origin) * mounts["neck_pitch_along_neck"],
+                  head.hinge - head.neck_origin, pose.front_left)
     place("head_claw", "head_claw",
           head.neck_origin - pose.front_forward * (0.5 * claw_size[0])
           - pose.front_up * (0.5 * yaw_size[2] + 0.5 * claw_size[2]),
