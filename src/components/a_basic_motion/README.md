@@ -31,6 +31,8 @@ uv run python -m src.components.z_common.mass_model --out-dir /tmp/chihuahua_bas
 - `leg_endpoint_summary.csv`：每条腿的 requested toe endpoint、solved toe endpoint、residual，以及 hip、knee、toe-joint 坐标
 - `mass_summary.yaml`
 
+膝关节有并联弹簧，经椭圆凹轮作用在膝上（[`z_common/knee_spring.py`](../z_common/knee_spring.py)），前肢、后肢各一组，参数在机体描述的 `build.knee_spring.*`。凹轮取 Dogger 的轮半径 16.5 mm 作几何平均，长短轴比后肢取 ANYmal 的 8.1 : 6.0，前肢取 2.0，因为前膝在俯身时要弯到 101°，更扁的凹轮使深弯处的力臂更小；平衡角 0.36 rad、初始角 0 取自 ANYmal；刚度按中立站姿的静态膝力矩确定（前 3132.1 N/m，后 3555.0 N/m），使弹簧在站立膝角下恰好承担该力矩。弹簧力矩计入膝关节的所需力矩：电机可能要逆着弹簧加速，所以两者相加；`joint_torque_estimate.csv` 的 `spring_torque_nm` 一列给出其中弹簧的部分。
+
 力矩是自由空间惯性力矩：point-mass inertia 乘以假定的关节角加速度，覆盖 waist、legs、neck 与 head-claw 各关节。电池与电子件按显式的 `mount_frame` 放置：`rear`、`waist` 或 `front`。头颈锚点在上半身，`neck_origin == body_anchor` 是有意为之。
 
 ### IK

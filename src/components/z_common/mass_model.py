@@ -23,6 +23,7 @@ import yaml
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, DogDescription, load_dog_description
+from src.components.z_common.knee_spring import KneeSpring, knee_bend_rad, knee_spring_from_mapping
 from src.components.z_common.endpoint_geometry import LEG_ORDER, RobotGeometry, foot_points, waist_joint_points
 
 
@@ -76,6 +77,7 @@ class PhysicalCatalog:
     actuator_assignments: dict[str, str]
     battery: Battery
     electronics: list[ElectronicsItem]
+    knee_springs: dict[str, KneeSpring]
 
 
 @dataclass(frozen=True)
@@ -174,6 +176,7 @@ class TorqueRow:
     continuous_margin: float | None
     max_margin: float | None
     notes: str
+    spring_torque_nm: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -378,7 +381,13 @@ def load_catalog(
     battery_mount: Mapping[str, Any] | None = None,
     electronics_path: Path = DEFAULT_ELECTRONICS_PATH,
     electronics_mounts: Mapping[str, Mapping[str, Any]] | None = None,
+    knee_springs: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> PhysicalCatalog:
+    if knee_springs is None:
+        raise ValueError("knee_springs selection is required from the caller")
+    springs = {side: knee_spring_from_mapping(_side, f"knee_spring.{side}") for side, _side in knee_springs.items()}
+    if set(springs) != {"front", "rear"}:
+        raise ValueError("knee_springs must define exactly 'front' and 'rear'")
     materials, structural, elastomer = load_materials(
         materials_path, structural_material=structural_material, elastomer_material=elastomer_material)
     actuators, assignments = load_actuators(actuators_path, assignments=actuator_assignments)
@@ -387,7 +396,8 @@ def load_catalog(
         electronics_path=electronics_path, electronics_mounts=electronics_mounts)
     return PhysicalCatalog(materials=materials, structural_material=structural,
                            elastomer_material=elastomer, actuators=actuators,
-                           actuator_assignments=assignments, battery=battery, electronics=electronics)
+                           actuator_assignments=assignments, battery=battery, electronics=electronics,
+                           knee_springs=springs)
 
 
 def robot_geometry(description: DogDescription) -> RobotGeometry:
@@ -1013,6 +1023,7 @@ def estimate_torques(
         ),
     }
 
+    spring_torques: dict[str, float] = {}
     for leg_name in LEG_ORDER:
         chain = model.legs[leg_name]
         forward, outward, _down = model.pose.bases[leg_name]
@@ -1023,15 +1034,22 @@ def estimate_torques(
             "toe_bend": (chain.toe_joint, outward, 3),
         }
         for joint_type, (joint, axis, min_level) in joint_specs.items():
-            raw[f"{leg_name}_{joint_type}"] = (
-                inertia_torque(
-                    leg_distal_elements(model, leg_name, min_level),
-                    joint,
-                    axis,
-                    assumptions.joint_angular_accel_rad_s2,
-                ),
-                f"free-space point-mass inertia about {joint_type} axis",
+            required = inertia_torque(
+                leg_distal_elements(model, leg_name, min_level),
+                joint,
+                axis,
+                assumptions.joint_angular_accel_rad_s2,
             )
+            notes = f"free-space point-mass inertia about {joint_type} axis"
+            if joint_type == "knee_bend":
+                spring = catalog.knee_springs["front" if leg_name.startswith("front") else "rear"]
+                bend = knee_bend_rad(chain.hip, chain.knee, chain.toe_joint)
+                spring_torque = spring.torque_nm(bend)
+                spring_torques[f"{leg_name}_{joint_type}"] = spring_torque
+                # The motor may have to accelerate against the spring, so the two add.
+                required += spring_torque
+                notes += f"; plus parallel knee spring {spring_torque:.4g} N·m at {math.degrees(bend):.1f} deg bend"
+            raw[f"{leg_name}_{joint_type}"] = (required, notes)
 
     head_names = {"neck_link", "upper_claw_jaw", "lower_claw_jaw", "head_claw_actuator"}
     claw_names = {"upper_claw_jaw", "lower_claw_jaw"}
@@ -1076,6 +1094,7 @@ def estimate_torques(
                 continuous_margin=margin(actuator.continuous_torque_nm, required),
                 max_margin=margin(actuator.max_torque_nm, required),
                 notes=notes,
+                spring_torque_nm=spring_torques.get(joint, 0.0),
             )
         )
     return rows
@@ -1129,6 +1148,7 @@ def write_torque_csv(rows: list[TorqueRow], path: Path) -> None:
         "max_torque_nm",
         "continuous_margin",
         "max_margin",
+        "spring_torque_nm",
         "notes",
     ]
     with path.open("w", newline="", encoding="utf-8") as handle:
@@ -1145,6 +1165,7 @@ def write_torque_csv(rows: list[TorqueRow], path: Path) -> None:
                     "max_torque_nm": f"{row.max_torque_nm:.9g}",
                     "continuous_margin": fmt_margin(row.continuous_margin),
                     "max_margin": fmt_margin(row.max_margin),
+                    "spring_torque_nm": f"{row.spring_torque_nm:.9g}",
                     "notes": row.notes,
                 }
             )

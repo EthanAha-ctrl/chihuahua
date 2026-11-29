@@ -1040,6 +1040,7 @@ def live_catalog_with_material_overlay(
         actuator_assignments=base_catalog.actuator_assignments,
         battery=base_catalog.battery,
         electronics=base_catalog.electronics,
+        knee_springs=base_catalog.knee_springs,
     )
 
 

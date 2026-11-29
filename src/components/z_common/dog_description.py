@@ -89,6 +89,7 @@ class BuildDescription:
     battery_name: str
     battery_mount: Mapping[str, Any]
     electronics_mounts: Mapping[str, Mapping[str, Any]]
+    knee_springs: Mapping[str, Mapping[str, Any]]
 
 
 @dataclass
@@ -109,6 +110,7 @@ class DogDescription:
             "battery_name": self.build.battery_name,
             "battery_mount": self.build.battery_mount,
             "electronics_mounts": self.build.electronics_mounts,
+            "knee_springs": self.build.knee_springs,
         }
 
 
@@ -319,6 +321,8 @@ def _load_build(data: Mapping[str, Any]) -> BuildDescription:
     _required_mapping(battery, "placement_m", "build.battery")
     for name, item in electronics.items():
         _required_mapping(_mapping(item, f"build.electronics.{name}"), "placement_m", f"build.electronics.{name}")
+    springs = _required_mapping(build, "knee_spring", "build")
+    knee_springs = {side: _required_mapping(springs, side, "build.knee_spring") for side in ("front", "rear")}
     return BuildDescription(
         structural_material=_required_string(build, "structural_material", "build"),
         elastomer_material=_required_string(build, "elastomer_material", "build"),
@@ -327,6 +331,7 @@ def _load_build(data: Mapping[str, Any]) -> BuildDescription:
         battery_mount={"mount_frame": _required_string(battery, "mount_frame", "build.battery"),
                        "placement_m": battery["placement_m"]},
         electronics_mounts={str(name): item for name, item in electronics.items()},
+        knee_springs=knee_springs,
     )
 
 
