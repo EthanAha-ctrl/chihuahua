@@ -23,11 +23,11 @@ Imported from [G-Levine/pupper_v3_description @ 1a3c859](https://github.com/G-Le
 
 12 actuated joints; imported link mass totals 3.170 kg (model value, not a measured hardware mass). Startup uses upstream zero joint pose. URDF effort limits are simulation metadata, not a verified motor torque envelope.
 
-Run `uv run python -m src.components.pygame_mass_viewer --model pupper`; key `4` selects Pupper alongside keys `1/2/3`. The existing viewer shows linkage and mesh bounds. `artifacts/model_review/pupper_v3/pupper_v3.png` shows full STL geometry in two views; regenerate with `uv run python -m src.components.model_tools.pupper_v3.render`.
+Run `uv run python -m src.components.a_basic_motion.pygame_mass_viewer --model pupper`; key `4` selects Pupper alongside keys `1/2/3`. The existing viewer shows linkage and mesh bounds. `artifacts/model_review/pupper_v3/pupper_v3.png` shows full STL geometry in two views; regenerate with `uv run python -m src.components.z_common.model_tools.pupper_v3.render`.
 
 ### Pupper joint-axis audit and linkage correction
 
-`pupper_v3/axis_audit.json` records circle fits to the original STL planar mounting faces (37 mm diameter, 48 convex-hull perimeter vertices per selected face). Reproduce with `uv run python -m src.components.model_tools.pupper_v3.audit_axes`. Facet normals supply axis directions; circle fits supply interface centers. Incoming URDF axis orientation selects among matching circular interfaces; residuals are reported rather than assumed zero. This is a mesh/URDF consistency check, not metrology of hardware.
+`pupper_v3/axis_audit.json` records circle fits to the original STL planar mounting faces (37 mm diameter, 48 convex-hull perimeter vertices per selected face). Reproduce with `uv run python -m src.components.z_common.model_tools.pupper_v3.audit_axes`. Facet normals supply axis directions; circle fits supply interface centers. Incoming URDF axis orientation selects among matching circular interfaces; residuals are reported rather than assumed zero. This is a mesh/URDF consistency check, not metrology of hardware.
 
 Right-front joint 1 interface center is approximately (75, -48.9, 0) mm in the body frame, joint 2 is (64.1501, -83.5000, 0) mm. Their separation is 36.2613 mm, even though their two perpendicular axis lines intersect at the common URDF frame origin (75, -83.5, 0) mm. For these first two joints on all legs, perpendicular axis residual is below 0.001 mm. Knee-axis residual is approximately 0.050 mm; source rounding is a possible cause, not a verified explanation.
 
@@ -36,11 +36,11 @@ The viewer uses separate physical interface positions with the original filled t
 
 ### Go2 / Aibo display-axis audit
 
-`src/components/model_tools/audit_display_axes.py` reproduces `go2/display_axis_audit.json` and `aibo_ers7/display_axis_audit.json` from the exact upstream mesh revisions above. `mesh_sources.json` records each source URL and SHA-256; the audit checks every mesh it uses. Run:
+`src/components/z_common/model_tools/audit_display_axes.py` reproduces `go2/display_axis_audit.json` and `aibo_ers7/display_axis_audit.json` from the exact upstream mesh revisions above. `mesh_sources.json` records each source URL and SHA-256; the audit checks every mesh it uses. Run:
 
 ```sh
-uv run python -m src.components.model_tools.audit_display_axes
-uv run python -m src.components.model_tools.render_axis_review
+uv run python -m src.components.z_common.model_tools.audit_display_axes
+uv run python -m src.components.z_common.model_tools.render_axis_review
 ```
 
 Go2 already has twelve distinct movable reference origins. Its hip-to-thigh axis-origin offset remains 95.5 mm, and thigh-to-calf offset remains 213 mm. Circle fits locate the hip mounting lip at local X approximately ±61.316 mm and the selected thigh face at local Y approximately ±48.495 mm. The fitted radii are 28.5 and 47.75 mm, with circle residuals below 0.001 mm. Their centers miss the URDF axes by 0.665–0.694 mm; the marker is explicitly projected onto the original axis. This discrepancy is recorded and **does not justify changing the kinematic axes**. The chosen face is a display landmark, not a motor center of mass. No reliable circular knee mounting face was identified by this method; all four knee markers explicitly retain their URDF reference origins. Degenerate planar facets are excluded before convex-hull fitting; there is no random-jitter repair.
