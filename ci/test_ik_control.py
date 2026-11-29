@@ -111,6 +111,30 @@ class IkIKControlTest(unittest.TestCase):
         self.assertGreater(ik.support_polygon_margin(np.array([0.5, 0.5]), square), 0.0)
         self.assertLess(ik.support_polygon_margin(np.array([1.5, 0.5]), square), 0.0)
 
+    def test_crawl_walk_keeps_the_com_inside_the_support_polygon(self):
+        description, catalog = self.load_inputs()
+        case = ik.build_ik_case(
+            description,
+            catalog,
+            out_dir=Path("/tmp/ik_test_unused"),
+            primitive="crawl_walk",
+            cycles=1,
+            step_length_m=0.030,
+            step_height_m=0.020,
+        )
+        self.assertEqual([frame.frame_index for frame in case.frames if not frame.safety.safe_to_execute], [])
+        swing_frames = [frame for frame in case.frames if len(frame.support_legs) == 3]
+        self.assertTrue(swing_frames)
+        # While a leg is in the air the COM is well inside the triangle of the other three.
+        self.assertGreater(min(frame.safety.support_polygon_margin_m for frame in swing_frames), 0.008)
+        # Each leg took one step; the body ends one step ahead, back on the centre line.
+        self.assertAlmostEqual(case.frames[-1].body_xy_m[0], 0.030, places=9)
+        self.assertAlmostEqual(case.frames[-1].body_xy_m[1], 0.0, places=9)
+        first, last = case.frames[0], case.frames[-1]
+        for leg in mass_model.LEG_ORDER:
+            # In the body frame the feet are back where they started.
+            np.testing.assert_allclose(last.ik_solutions[leg].target_m, first.ik_solutions[leg].target_m, atol=1e-9)
+
     def test_crawl_step_marks_unsupported_frames_unsafe(self):
         description, catalog = self.load_inputs()
         # Lifting a leg without shifting the body leaves a support triangle bounded by one body

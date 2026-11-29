@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -61,6 +61,8 @@ class TrajectoryFrame:
     model: basic_motion.MassModel
     torque_rows: list[basic_motion.TorqueRow]
     safety: ControlSafetyReport
+    # Where the body has moved to over the ground. Foot targets and the model are in the body frame.
+    body_xy_m: tuple[float, float] = (0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -420,6 +422,199 @@ def crawl_step_targets(
     return targets
 
 
+CRAWL_WALK_LEG_ORDER = ("rear_left", "front_left", "rear_right", "front_right")
+
+
+def smoothstep(phase: float) -> float:
+    phase = clamp(phase, 0.0, 1.0)
+    return phase * phase * (3.0 - 2.0 * phase)
+
+
+def crawl_body_target(
+    com_offset_xy: np.ndarray,
+    nominal_center_xy: np.ndarray,
+    support_feet_xy: list[np.ndarray],
+    com_margin_m: float,
+) -> np.ndarray:
+    """Body position that puts the COM `com_margin_m` inside the support triangle.
+
+    The body moves from where it would nominally be straight toward the triangle's centroid,
+    and stops as soon as the margin is met, so it shifts no further than it has to.
+    """
+    centroid = np.mean(np.array(support_feet_xy), axis=0)
+
+    def margin(fraction: float) -> float:
+        body = nominal_center_xy + fraction * (centroid - com_offset_xy - nominal_center_xy)
+        return support_polygon_margin(body + com_offset_xy, support_feet_xy)
+
+    if margin(1.0) < com_margin_m:
+        raise ValueError(
+            f"support triangle is too small for a COM margin of {com_margin_m * 1000:.1f} mm "
+            f"(the centroid gives {margin(1.0) * 1000:.1f} mm)"
+        )
+    low, high = 0.0, 1.0
+    if margin(0.0) >= com_margin_m:
+        high = 0.0
+    for _ in range(40):
+        mid = 0.5 * (low + high)
+        if margin(mid) >= com_margin_m:
+            high = mid
+        else:
+            low = mid
+    return nominal_center_xy + high * (centroid - com_offset_xy - nominal_center_xy)
+
+
+def crawl_walk_schedule(
+    base_targets: dict[str, np.ndarray],
+    com_offset_xy: np.ndarray,
+    cycles: int,
+    step_length_m: float,
+    step_height_m: float,
+    shift_time_s: float,
+    swing_time_s: float,
+    frame_dt_s: float,
+    com_margin_m: float,
+    body_drop_m: float,
+) -> list[tuple[float, np.ndarray, dict[str, np.ndarray], tuple[str, ...]]]:
+    """Static crawl: one leg in the air at a time, and the COM always inside the support polygon.
+
+    For each leg in turn the body first shifts over the other three feet, then the leg swings
+    forward by `step_length_m` while the body stays put. The body walks `body_drop_m` lower than
+    it stands, which keeps the knees away from full extension when the legs reach sideways.
+    Returns, per frame: time, body position relative to the stand pose (x, y, z), foot positions
+    on the ground (world), and the supporting legs. The walk starts from the stand pose and ends
+    by rising back to it at the new place.
+    """
+    if cycles < 1:
+        raise ValueError("cycles must be at least 1")
+    if min(shift_time_s, swing_time_s, frame_dt_s) <= 0.0:
+        raise ValueError("shift_time_s, swing_time_s and frame_dt_s must be > 0")
+    feet = {leg: np.array(point, dtype=float) for leg, point in base_targets.items()}
+    if body_drop_m < 0.0:
+        raise ValueError("body_drop_m must be >= 0")
+    body = np.zeros(3)
+    schedule: list[tuple[float, np.ndarray, dict[str, np.ndarray], tuple[str, ...]]] = []
+    time_s = 0.0
+
+    def emit(body_xy: np.ndarray, feet_now: dict[str, np.ndarray], support: tuple[str, ...]) -> None:
+        schedule.append((time_s, body_xy.copy(), {leg: point.copy() for leg, point in feet_now.items()}, support))
+
+    def shift_to(target_xy: np.ndarray, drop_m: float) -> None:
+        nonlocal body, time_s
+        target = np.array([target_xy[0], target_xy[1], -drop_m])
+        start = body.copy()
+        steps = max(1, int(round(shift_time_s / frame_dt_s)))
+        for index in range(1, steps + 1):
+            time_s += shift_time_s / steps
+            emit(start + smoothstep(index / steps) * (target - start), feet, tuple(LEG_ORDER))
+        body = target.copy()
+
+    emit(body, feet, tuple(LEG_ORDER))
+    steps_taken = 0
+    for _cycle in range(cycles):
+        for leg in CRAWL_WALK_LEG_ORDER:
+            support = tuple(name for name in LEG_ORDER if name != leg)
+            # The body creeps forward a quarter step with every leg, so it keeps up with the feet.
+            nominal = np.array([step_length_m * (steps_taken + 1) / len(CRAWL_WALK_LEG_ORDER), 0.0])
+            shift_to(crawl_body_target(com_offset_xy, nominal, [feet[name][:2] for name in support], com_margin_m),
+                     body_drop_m)
+            start = feet[leg].copy()
+            steps = max(1, int(round(swing_time_s / frame_dt_s)))
+            for index in range(1, steps + 1):
+                phase = index / steps
+                time_s += swing_time_s / steps
+                moving = dict(feet)
+                moving[leg] = start + np.array(
+                    [step_length_m * smoothstep(phase), 0.0, step_height_m * math.sin(math.pi * phase)])
+                emit(body, moving, support if phase < 1.0 else tuple(LEG_ORDER))
+            feet[leg] = start + np.array([step_length_m, 0.0, 0.0])
+            steps_taken += 1
+    shift_to(np.array([step_length_m * cycles, 0.0]), 0.0)
+    return schedule
+
+
+TROT_PAIRS = (("front_left", "rear_right"), ("front_right", "rear_left"))
+
+
+def trot_walk_schedule(
+    base_targets: dict[str, np.ndarray],
+    cycles: int,
+    step_length_m: float,
+    step_height_m: float,
+    shift_time_s: float,
+    swing_time_s: float,
+    overlap_time_s: float,
+    frame_dt_s: float,
+    body_drop_m: float,
+) -> list[tuple[float, np.ndarray, dict[str, np.ndarray], tuple[str, ...]]]:
+    """Trot: diagonal leg pairs swing together while the body moves forward at a steady pace.
+
+    During a swing only one diagonal pair is on the ground, so the support is a line and the
+    gait is not statically stable; it relies on the swing being short. Between swings all four
+    feet are down for `overlap_time_s`. Each foot advances `step_length_m` per cycle and works
+    within +/- step_length / 4 of its stand position; the first and last half-steps are half
+    length so the walk starts and ends square. Same return format as `crawl_walk_schedule`.
+    """
+    if cycles < 1:
+        raise ValueError("cycles must be at least 1")
+    if min(shift_time_s, swing_time_s, frame_dt_s) <= 0.0 or overlap_time_s < 0.0:
+        raise ValueError("shift_time_s, swing_time_s and frame_dt_s must be > 0, overlap_time_s >= 0")
+    if body_drop_m < 0.0:
+        raise ValueError("body_drop_m must be >= 0")
+    feet = {leg: np.array(point, dtype=float) for leg, point in base_targets.items()}
+    home_x = {leg: float(point[0]) for leg, point in base_targets.items()}
+    body = np.zeros(3)
+    schedule: list[tuple[float, np.ndarray, dict[str, np.ndarray], tuple[str, ...]]] = []
+    time_s = 0.0
+
+    def emit(feet_now: dict[str, np.ndarray], support: tuple[str, ...]) -> None:
+        schedule.append((time_s, body.copy(), {leg: point.copy() for leg, point in feet_now.items()}, support))
+
+    def change_height(drop_m: float) -> None:
+        nonlocal time_s
+        start = body[2]
+        steps = max(1, int(round(shift_time_s / frame_dt_s)))
+        for index in range(1, steps + 1):
+            time_s += shift_time_s / steps
+            body[2] = start + smoothstep(index / steps) * (-drop_m - start)
+            emit(feet, tuple(LEG_ORDER))
+
+    emit(feet, tuple(LEG_ORDER))
+    change_height(body_drop_m)
+    half_step = 0.5 * step_length_m
+    half_cycles = 2 * cycles + 1
+    half_time = swing_time_s + overlap_time_s
+    for index in range(half_cycles):
+        pair = TROT_PAIRS[index % 2]
+        edge = index in (0, half_cycles - 1)
+        body_advance = 0.5 * half_step if edge else half_step
+        # Where the swinging feet should be, relative to their stand position, once this
+        # half-cycle is over: ahead by a quarter step, or square on the last one.
+        land_ahead = 0.0 if index == half_cycles - 1 else 0.5 * half_step
+        body_start = body[0]
+        starts = {leg: feet[leg].copy() for leg in pair}
+        landings = {leg: body_start + body_advance + home_x[leg] + land_ahead for leg in pair}
+        steps = max(2, int(round(half_time / frame_dt_s)))
+        support = tuple(leg for leg in LEG_ORDER if leg not in pair)
+        for step in range(1, steps + 1):
+            elapsed = half_time * step / steps
+            time_s += half_time / steps
+            body[0] = body_start + body_advance * step / steps
+            phase = min(elapsed / swing_time_s, 1.0)
+            moving = dict(feet)
+            for leg in pair:
+                moving[leg] = np.array([
+                    starts[leg][0] + (landings[leg] - starts[leg][0]) * smoothstep(phase),
+                    starts[leg][1],
+                    step_height_m * math.sin(math.pi * phase),
+                ])
+            emit(moving, support if phase < 1.0 else tuple(LEG_ORDER))
+        for leg in pair:
+            feet[leg] = np.array([landings[leg], starts[leg][1], 0.0])
+    change_height(0.0)
+    return schedule
+
+
 def support_legs_for_primitive(primitive: str, swing_leg: str, phase: float) -> tuple[str, ...]:
     if primitive == "crawl_step" and 0.0 < phase < 1.0:
         return tuple(leg for leg in LEG_ORDER if leg != swing_leg)
@@ -518,8 +713,15 @@ def build_ik_case(
     min_torque_margin: float = 1.0,
     min_joint_limit_margin_deg: float = 1.0,
     ik_tolerance_m: float = 1e-4,
+    cycles: int = 2,
+    shift_time_s: float = 0.5,
+    swing_time_s: float = 0.5,
+    frame_dt_s: float = 0.05,
+    com_margin_m: float = 0.012,
+    body_drop_m: float = 0.006,
+    overlap_time_s: float = 0.05,
 ) -> IkCase:
-    if primitive not in {"stand", "crawl_step"}:
+    if primitive not in {"stand", "crawl_step", "crawl_walk", "trot_walk"}:
         raise ValueError(f"unknown IK control primitive: {primitive}")
     if frame_count < 1:
         raise ValueError("frame_count must be at least 1")
@@ -530,6 +732,41 @@ def build_ik_case(
     base_targets = build_stand_targets(geometry)
     previous_angles: dict[str, dict[str, float]] = {}
     frames: list[TrajectoryFrame] = []
+    if primitive in {"crawl_walk", "trot_walk"}:
+        # `frame_count`, `duration_s` and `swing_leg` do not apply: the walk has its own timing.
+        def frame_at(index: int, time_s: float, body_xy: np.ndarray, feet: dict[str, np.ndarray],
+                     support: tuple[str, ...]) -> TrajectoryFrame:
+            # Foot targets are in the body frame: a lower body means higher targets.
+            offset = np.array(body_xy, dtype=float)
+            frame = build_trajectory_frame(
+                description, catalog, index, time_s, primitive, waist_yaw_deg, waist_pitch_deg,
+                {leg: point - offset for leg, point in feet.items()}, support, previous_angles,
+                min_torque_margin, min_joint_limit_margin_deg, ik_tolerance_m,
+            )
+            return replace(frame, body_xy_m=(float(body_xy[0]), float(body_xy[1])))
+
+        stand = frame_at(0, 0.0, np.zeros(3), base_targets, tuple(LEG_ORDER))
+        if primitive == "crawl_walk":
+            schedule = crawl_walk_schedule(
+                base_targets, stand.model.com_m[:2], cycles, step_length_m, step_height_m,
+                shift_time_s, swing_time_s, frame_dt_s, com_margin_m, body_drop_m,
+            )
+        else:
+            schedule = trot_walk_schedule(
+                base_targets, cycles, step_length_m, step_height_m,
+                shift_time_s, swing_time_s, overlap_time_s, frame_dt_s, body_drop_m,
+            )
+        frames.append(stand)
+        for index, (time_s, body_xy, feet, support) in enumerate(schedule[1:], start=1):
+            frames.append(frame_at(index, time_s, body_xy, feet, support))
+        return IkCase(
+            primitive=primitive,
+            frames=frames,
+            min_torque_margin=min_torque_margin,
+            min_joint_limit_margin_deg=min_joint_limit_margin_deg,
+            ik_tolerance_m=ik_tolerance_m,
+            out_dir=out_dir,
+        )
     for idx in range(frame_count):
         phase = 0.0 if frame_count == 1 else idx / (frame_count - 1)
         time_s = duration_s * phase
@@ -844,7 +1081,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--actuators", type=Path, default=basic_motion.DEFAULT_ACTUATORS_PATH)
     parser.add_argument("--batteries", type=Path, default=basic_motion.DEFAULT_BATTERIES_PATH)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
-    parser.add_argument("--primitive", choices=("stand", "crawl_step"), default="stand")
+    parser.add_argument("--primitive", choices=("stand", "crawl_step", "crawl_walk", "trot_walk"), default="stand")
     parser.add_argument("--frame-count", type=int, default=5)
     parser.add_argument("--duration-s", type=float, default=1.0)
     parser.add_argument("--waist-yaw-deg", type=float, default=0.0)
@@ -855,6 +1092,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-torque-margin", type=float, default=1.0)
     parser.add_argument("--min-joint-limit-margin-deg", type=float, default=1.0)
     parser.add_argument("--ik-tolerance-m", type=float, default=1e-4)
+    parser.add_argument("--cycles", type=int, default=2, help="crawl_walk: gait cycles")
+    parser.add_argument("--shift-time-s", type=float, default=0.5, help="crawl_walk: body shift before each swing")
+    parser.add_argument("--swing-time-s", type=float, default=0.5, help="crawl_walk: duration of each leg swing")
+    parser.add_argument("--com-margin-m", type=float, default=0.012, help="crawl_walk: COM distance inside the support triangle")
+    parser.add_argument("--body-drop-m", type=float, default=0.006, help="crawl_walk, trot_walk: how much lower the body walks than it stands")
+    parser.add_argument("--overlap-time-s", type=float, default=0.05, help="trot_walk: time with all four feet down between swings")
+    parser.add_argument("--frame-dt-s", type=float, default=0.05, help="crawl_walk, trot_walk: time between planned frames")
     return parser
 
 
@@ -882,6 +1126,13 @@ def main(argv: Iterable[str] | None = None) -> int:
         min_torque_margin=args.min_torque_margin,
         min_joint_limit_margin_deg=args.min_joint_limit_margin_deg,
         ik_tolerance_m=args.ik_tolerance_m,
+        cycles=args.cycles,
+        shift_time_s=args.shift_time_s,
+        swing_time_s=args.swing_time_s,
+        com_margin_m=args.com_margin_m,
+        body_drop_m=args.body_drop_m,
+        overlap_time_s=args.overlap_time_s,
+        frame_dt_s=args.frame_dt_s,
     )
     write_outputs(case, description)
 

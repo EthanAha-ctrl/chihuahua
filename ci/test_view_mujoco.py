@@ -51,7 +51,8 @@ class ViewMujocoLauncherTest(unittest.TestCase):
 
         self.assertEqual(root.findall("./actuator/position"), [])
         motors = root.findall("./actuator/motor")
-        motor_joints = {motor.attrib["joint"] for motor in motors}
+        # A motor drives a joint directly, or the cable named after the joint.
+        motor_joints = {motor.attrib["joint"] if "joint" in motor.attrib else motor.attrib["tendon"].removesuffix("_cable") for motor in motors}
         self.assertEqual(len(motors), 21)
         self.assertIn("waist_yaw", motor_joints)
         self.assertIn("waist_pitch", motor_joints)
@@ -126,6 +127,99 @@ class ViewMujocoLauncherTest(unittest.TestCase):
                 np.testing.assert_allclose(model.geom_size[geom], [value / 2 for value in size], atol=1e-9)
         # The envelopes carry no mass: the bodies keep the mass-model total.
         self.assertAlmostEqual(float(model.body_mass.sum()), case.ik_case.frames[0].model.total_mass_kg, places=8)
+
+    def test_default_model_walks_two_crawl_cycles_without_falling(self):
+        case = view_mujoco.build_default_case()
+        walk = view_mujoco.build_default_walk(cycles=2)
+        # Every frame of the plan passes a's feasibility check, and one leg is in the air at a time.
+        self.assertEqual([f.frame_index for f in walk.frames if not f.safety.safe_to_execute], [])
+        self.assertTrue(all(len(frame.support_legs) >= 3 for frame in walk.frames))
+        self.assertTrue(any(len(frame.support_legs) == 3 for frame in walk.frames))
+        planned = 2 * view_mujoco.WALK_STEP_LENGTH_M
+        self.assertAlmostEqual(walk.frames[-1].body_xy_m[0], planned, places=9)
+
+        result = mujoco_contact.simulate_trajectory(case.mjcf_path, walk.frames)
+        # It moved forward by most of the planned distance, in a straight line.
+        self.assertGreater(float(result.root_displacement_m[0]), 0.7 * planned)
+        self.assertLess(float(result.root_displacement_m[0]), 1.1 * planned)
+        self.assertLess(abs(float(result.root_displacement_m[1])), 0.010)
+        # It did not fall: only feet touched the ground, the body stayed up and level.
+        self.assertEqual(result.non_foot_ground_contacts, ())
+        self.assertLess(result.initial_root_height_m - result.min_root_height_m, 0.020)
+        self.assertLess(result.max_tilt_deg, 12.0)
+        # No actuator was asked for more than its peak torque.
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        catalog = mass_model.load_catalog(
+            mass_model.DEFAULT_MATERIALS_PATH,
+            mass_model.DEFAULT_ACTUATORS_PATH,
+            mass_model.DEFAULT_BATTERIES_PATH,
+            **description.catalog_selection(),
+        )
+        for name, peak in result.peak_torque_nm.items():
+            joint_type = mass_model.joint_type_for_name(name.removesuffix("_motor"))
+            limit = catalog.actuators[catalog.actuator_assignments[joint_type]].max_torque_nm
+            self.assertLess(peak, limit, name)
+
+    def test_default_model_trots_four_cycles_without_falling(self):
+        case = view_mujoco.build_default_case()
+        walk = view_mujoco.build_default_walk(cycles=4, gait="trot")
+        # Diagonal pairs swing together; the only feasibility check a trot may fail is the
+        # support polygon, and it does fail it whenever a pair is in the air.
+        self.assertEqual(view_mujoco.infeasible_frames(walk), [])
+        swing_frames = [frame for frame in walk.frames if len(frame.support_legs) == 2]
+        self.assertTrue(swing_frames)
+        for frame in swing_frames:
+            self.assertIn(set(frame.support_legs), [{"front_left", "rear_right"}, {"front_right", "rear_left"}])
+            self.assertIn("support_polygon", frame.safety.failure_reasons)
+        planned = 4 * view_mujoco.WALK_STEP_LENGTH_M
+        self.assertAlmostEqual(walk.frames[-1].body_xy_m[0], planned, places=9)
+
+        result = mujoco_contact.simulate_trajectory(case.mjcf_path, walk.frames)
+        self.assertGreater(float(result.root_displacement_m[0]), 0.7 * planned)
+        self.assertLess(float(result.root_displacement_m[0]), 1.1 * planned)
+        self.assertLess(abs(float(result.root_displacement_m[1])), 0.010)
+        self.assertEqual(result.non_foot_ground_contacts, ())
+        self.assertLess(result.initial_root_height_m - result.min_root_height_m, 0.020)
+        self.assertLess(result.max_tilt_deg, 6.0)
+
+    def test_cable_driven_joints_go_through_tendons_with_the_described_radii(self):
+        case = view_mujoco.build_default_case()
+        model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        catalog = mass_model.load_catalog(
+            mass_model.DEFAULT_MATERIALS_PATH,
+            mass_model.DEFAULT_ACTUATORS_PATH,
+            mass_model.DEFAULT_BATTERIES_PATH,
+            **description.catalog_selection(),
+        )
+        self.assertEqual(set(catalog.tendons), {"knee_bend", "toe_bend", "head_claw"})
+        joint_ids, torque_per_ctrl = mujoco_contact.actuator_transmissions(model)
+        cable_count = 0
+        for index in range(model.nu):
+            joint = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, index).removesuffix("_motor")
+            self.assertEqual(mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, int(joint_ids[index])), joint)
+            cable = catalog.tendons.get(mass_model.joint_type_for_name(joint))
+            if cable is None:
+                self.assertEqual(int(model.actuator_trntype[index]), int(mujoco.mjtTrn.mjTRN_JOINT), joint)
+                self.assertAlmostEqual(float(torque_per_ctrl[index]), 1.0, places=12)
+                continue
+            cable_count += 1
+            self.assertEqual(int(model.actuator_trntype[index]), int(mujoco.mjtTrn.mjTRN_TENDON), joint)
+            self.assertAlmostEqual(float(torque_per_ctrl[index]), cable.ratio, places=9)
+            # One unit of actuator torque pulls the cable with 1 / spool radius newtons.
+            self.assertAlmostEqual(float(model.actuator_gear[index, 0]), 1.0 / cable.spool_radius_m, places=6)
+        self.assertEqual(cable_count, 9)
+
+        # A torque on a cable-driven knee reaches the joint scaled by the pulley ratio.
+        data = mujoco.MjData(model)
+        knee = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, "front_left_knee_bend_motor")
+        dof = int(model.jnt_dofadr[int(joint_ids[knee])])
+        data.ctrl[knee] = 0.1
+        mujoco.mj_forward(model, data)
+        self.assertAlmostEqual(float(data.qfrc_actuator[dof]), 0.1 * catalog.tendons["knee_bend"].ratio, places=9)
+        self.assertAlmostEqual(float(data.actuator_force[knee]), 0.1, places=12)
+        tension = mujoco_contact.cable_tensions_n(model, data)["front_left_knee_bend_cable"]
+        self.assertAlmostEqual(tension, 0.1 / catalog.tendons["knee_bend"].spool_radius_m, places=6)
 
     def test_default_launcher_case_carries_knee_spring_parameters(self):
         case = view_mujoco.build_default_case()
@@ -245,13 +339,15 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         self.assertGreaterEqual(body_masses["waist_yaw_body"], actuator_mass("waist_yaw"))
         self.assertGreaterEqual(body_masses["waist_pitch_body"], actuator_mass("waist_pitch"))
 
-        # Each actuator-bearing body carries at least its assigned actuator.
-        self.assertGreaterEqual(body_masses["front_left_hip_ab_body"], actuator_mass("hip_ab") - 1e-9)
-        self.assertGreaterEqual(body_masses["front_left_hip_pitch_body"], actuator_mass("hip_pitch") - 1e-9)
-        self.assertGreaterEqual(body_masses["front_left_knee_body"], actuator_mass("knee_bend") - 1e-9)
-        self.assertGreater(body_masses["front_left_toe_body"], 0.03)
-        self.assertGreaterEqual(body_masses["rear_right_hip_ab_body"], actuator_mass("hip_ab") - 1e-9)
-        self.assertGreaterEqual(body_masses["rear_right_hip_pitch_body"], actuator_mass("hip_pitch") - 1e-9)
+        # Each actuator rides on the link before its joint: hip pitch on the abduction link,
+        # knee on the thigh, toe on the shank. The toe link carries only itself and the pad.
+        self.assertGreaterEqual(body_masses["front_left_hip_ab_body"], actuator_mass("hip_pitch") - 1e-9)
+        self.assertGreaterEqual(body_masses["front_left_hip_pitch_body"], actuator_mass("knee_bend") - 1e-9)
+        self.assertGreaterEqual(body_masses["front_left_knee_body"], actuator_mass("toe_bend") - 1e-9)
+        self.assertGreater(body_masses["front_left_toe_body"], 0.008)
+        self.assertLess(body_masses["front_left_toe_body"], actuator_mass("toe_bend"))
+        self.assertGreaterEqual(body_masses["rear_right_hip_ab_body"], actuator_mass("hip_pitch") - 1e-9)
+        self.assertGreaterEqual(body_masses["rear_right_hip_pitch_body"], actuator_mass("knee_bend") - 1e-9)
         self.assertGreater(body_masses["neck_pitch_body"], 0.02)
         self.assertGreater(body_masses["head_upper_jaw_body"], 0.003)
         self.assertGreater(body_masses["head_lower_jaw_body"], 0.003)

@@ -118,6 +118,19 @@
 | build.actuators.neck_yaw | Feetech STS3215 (12 V) | string |
 | build.actuators.neck_pitch | Feetech STS3215 (12 V) | string |
 | build.actuators.head_claw | Feetech STS3215 (12 V) | string |
+| build.actuator_mounts.hip_ab_gap_m | 0.002 | number |
+| build.actuator_mounts.knee_along_thigh | 0.54 | number |
+| build.actuator_mounts.toe_along_shank | 0.5 | number |
+| build.actuator_mounts.neck_pitch_along_neck | 0.5 | number |
+| build.tendons.knee_bend.joint_pulley_radius_m | 0.012 | number |
+| build.tendons.knee_bend.spool_radius_m | 0.012 | number |
+| build.tendons.knee_bend.routing | loop | string |
+| build.tendons.toe_bend.joint_pulley_radius_m | 0.01 | number |
+| build.tendons.toe_bend.spool_radius_m | 0.01 | number |
+| build.tendons.toe_bend.routing | loop | string |
+| build.tendons.head_claw.joint_pulley_radius_m | 0.008 | number |
+| build.tendons.head_claw.spool_radius_m | 0.008 | number |
+| build.tendons.head_claw.routing | loop | string |
 | build.battery.name | lipo_3s_1500mah | string |
 | build.battery.mount_frame | waist | string |
 | build.battery.placement_m.x | 0.01 | number |
@@ -139,13 +152,13 @@
 | build.electronics.connectors.placement_m.x | 0.0 | number |
 | build.electronics.connectors.placement_m.y | 0.0 | number |
 | build.electronics.connectors.placement_m.z | 0.205 | number |
-| build.knee_spring.front.stiffness_n_per_m | 1448.5 | number |
+| build.knee_spring.front.stiffness_n_per_m | 1468.6 | number |
 | build.knee_spring.front.equilibrium_deg | 10.0 | number |
 | build.knee_spring.front.offset_m | 0.0 | number |
 | build.knee_spring.front.cam_a_m | 0.02333 | number |
 | build.knee_spring.front.cam_b_m | 0.01167 | number |
 | build.knee_spring.front.cam_phi0_deg | 0.0 | number |
-| build.knee_spring.rear.stiffness_n_per_m | 896.6 | number |
+| build.knee_spring.rear.stiffness_n_per_m | 884.0 | number |
 | build.knee_spring.rear.equilibrium_deg | 20.626 | number |
 | build.knee_spring.rear.offset_m | 0.0 | number |
 | build.knee_spring.rear.cam_a_m | 0.01917 | number |

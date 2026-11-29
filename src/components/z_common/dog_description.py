@@ -86,6 +86,14 @@ class ViewerDescription:
     visual_tuning: dict[str, bool] = field(default_factory=dict)
 
 
+# Where the actuators sit, as design parameters:
+#   hip_ab_gap_m           clearance between the hip abduction actuator and the hip pitch actuator
+#   knee_along_thigh       position of the knee actuator along the thigh (0 = hip, 1 = knee)
+#   toe_along_shank        position of the toe actuator along the shank (0 = knee, 1 = toe joint)
+#   neck_pitch_along_neck  position of the neck pitch actuator along the neck (0 = base, 1 = jaw hinge)
+ACTUATOR_MOUNT_FIELDS = ("hip_ab_gap_m", "knee_along_thigh", "toe_along_shank", "neck_pitch_along_neck")
+
+
 @dataclass
 class BuildDescription:
     """What this body is built from: selections into the vendor component lists."""
@@ -97,6 +105,8 @@ class BuildDescription:
     battery_mount: Mapping[str, Any]
     electronics_mounts: Mapping[str, Mapping[str, Any]]
     knee_springs: Mapping[str, Mapping[str, Any]]
+    actuator_mounts: Mapping[str, float]
+    tendons: Mapping[str, Mapping[str, Any]]
 
 
 @dataclass
@@ -118,6 +128,8 @@ class DogDescription:
             "battery_mount": self.build.battery_mount,
             "electronics_mounts": self.build.electronics_mounts,
             "knee_springs": self.build.knee_springs,
+            "actuator_mounts": dict(self.build.actuator_mounts),
+            "tendons": {joint: dict(item) for joint, item in self.build.tendons.items()},
         }
 
 
@@ -343,6 +355,8 @@ def _load_build(data: Mapping[str, Any]) -> BuildDescription:
         _required_mapping(_mapping(item, f"build.electronics.{name}"), "placement_m", f"build.electronics.{name}")
     springs = _required_mapping(build, "knee_spring", "build")
     knee_springs = {side: _required_mapping(springs, side, "build.knee_spring") for side in ("front", "rear")}
+    mounts = _required_mapping(build, "actuator_mounts", "build")
+    tendons = _required_mapping(build, "tendons", "build")
     return BuildDescription(
         structural_material=_required_string(build, "structural_material", "build"),
         elastomer_material=_required_string(build, "elastomer_material", "build"),
@@ -352,6 +366,8 @@ def _load_build(data: Mapping[str, Any]) -> BuildDescription:
                        "placement_m": battery["placement_m"]},
         electronics_mounts={str(name): item for name, item in electronics.items()},
         knee_springs=knee_springs,
+        actuator_mounts={name: _required_float(mounts, name, "build.actuator_mounts") for name in ACTUATOR_MOUNT_FIELDS},
+        tendons={str(joint): _mapping(item, f"build.tendons.{joint}") for joint, item in tendons.items()},
     )
 
 

@@ -69,6 +69,42 @@ class ElectronicsItem:
 
 
 @dataclass(frozen=True)
+class Tendon:
+    """Cable drive between an actuator and the joint it moves.
+
+    `loop` is a closed pull-pull loop: it transmits torque in both directions with ratio
+    joint_pulley_radius / spool_radius. Cable tension = joint torque / joint_pulley_radius.
+    """
+
+    joint_type: str
+    joint_pulley_radius_m: float
+    spool_radius_m: float
+    routing: str
+
+    @property
+    def ratio(self) -> float:
+        """Joint torque per unit actuator torque."""
+        return self.joint_pulley_radius_m / self.spool_radius_m
+
+
+def tendons_from_mapping(raw: Mapping[str, Mapping[str, Any]]) -> dict[str, Tendon]:
+    tendons = {}
+    for joint_type, item in raw.items():
+        label = f"tendons.{joint_type}"
+        missing = [name for name in ("joint_pulley_radius_m", "spool_radius_m", "routing") if name not in item]
+        if missing:
+            raise ValueError(f"{label}: missing fields: {', '.join(missing)}")
+        tendon = Tendon(joint_type, float(item["joint_pulley_radius_m"]), float(item["spool_radius_m"]),
+                        str(item["routing"]).strip())
+        if tendon.joint_pulley_radius_m <= 0.0 or tendon.spool_radius_m <= 0.0:
+            raise ValueError(f"{label}: pulley and spool radii must be > 0")
+        if tendon.routing != "loop":
+            raise ValueError(f"{label}: routing {tendon.routing!r} is not supported; only 'loop' is modelled")
+        tendons[joint_type] = tendon
+    return tendons
+
+
+@dataclass(frozen=True)
 class PhysicalCatalog:
     materials: dict[str, Material]
     structural_material: str
@@ -78,6 +114,8 @@ class PhysicalCatalog:
     battery: Battery
     electronics: list[ElectronicsItem]
     knee_springs: dict[str, KneeSpring]
+    actuator_mounts: Mapping[str, float]
+    tendons: Mapping[str, Tendon]
 
 
 @dataclass(frozen=True)
@@ -177,6 +215,11 @@ class TorqueRow:
     max_margin: float | None
     notes: str
     spring_torque_nm: float = 0.0
+    # Cable-driven joints: torque the actuator must give, and the cable tension at the required
+    # joint torque and at actuator stall. Direct-drive joints: actuator torque = joint torque, no cable.
+    actuator_torque_nm: float = 0.0
+    tendon_tension_n: float = 0.0
+    tendon_stall_tension_n: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -382,7 +425,13 @@ def load_catalog(
     electronics_path: Path = DEFAULT_ELECTRONICS_PATH,
     electronics_mounts: Mapping[str, Mapping[str, Any]] | None = None,
     knee_springs: Mapping[str, Mapping[str, Any]] | None = None,
+    actuator_mounts: Mapping[str, float] | None = None,
+    tendons: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> PhysicalCatalog:
+    if tendons is None:
+        raise ValueError("tendons selection is required from the caller")
+    if actuator_mounts is None:
+        raise ValueError("actuator_mounts selection is required from the caller")
     if knee_springs is None:
         raise ValueError("knee_springs selection is required from the caller")
     springs = {side: knee_spring_from_mapping(_side, f"knee_spring.{side}") for side, _side in knee_springs.items()}
@@ -397,7 +446,9 @@ def load_catalog(
     return PhysicalCatalog(materials=materials, structural_material=structural,
                            elastomer_material=elastomer, actuators=actuators,
                            actuator_assignments=assignments, battery=battery, electronics=electronics,
-                           knee_springs=springs)
+                           knee_springs=springs,
+                           actuator_mounts={name: float(value) for name, value in actuator_mounts.items()},
+                           tendons=tendons_from_mapping(tendons))
 
 
 def robot_geometry(description: DogDescription) -> RobotGeometry:
@@ -681,18 +732,93 @@ def actuator_envelope_size(actuator: Actuator) -> tuple[str, tuple[float, ...]]:
     return shape, size
 
 
-def head_claw_actuator_position(catalog: PhysicalCatalog, pose: BodyPose, head: HeadChain) -> np.ndarray:
-    """The head claw is tendon-driven: its actuator sits in the front trunk, under the neck yaw
-    actuator at the neck base, and a tendon through the neck closes the jaws."""
-    claw_shape, claw_size = actuator_envelope_size(catalog.actuators[catalog.actuator_assignments["head_claw"]])
-    yaw_shape, yaw_size = actuator_envelope_size(catalog.actuators[catalog.actuator_assignments["neck_yaw"]])
+def envelope_half_extent_m(shape: str, size_m: tuple[float, ...], across_long_axis: bool) -> float:
+    if shape == "cylinder":
+        return 0.5 * (size_m[0] if across_long_axis else size_m[1])
+    return 0.5 * (max(size_m[1], size_m[2]) if across_long_axis else size_m[0])
+
+
+@dataclass(frozen=True)
+class ActuatorPlacement:
+    """Where one actuator sits in the current pose: envelope centre and orientation."""
+
+    joint: str
+    joint_type: str
+    shape: str
+    size_m: tuple[float, ...]
+    center_m: np.ndarray
+    long_axis: np.ndarray
+    side_axis: np.ndarray
+
+
+def actuator_placements(
+    catalog: PhysicalCatalog,
+    pose: BodyPose,
+    legs: Mapping[str, LegChain],
+    head: HeadChain,
+) -> dict[str, ActuatorPlacement]:
+    """Place every actuator. The motor is off the joint axis wherever a tendon can reach:
+
+    - hip pitch: on the hip, axis lateral, hanging outboard of the leg plane;
+    - hip abduction: inside the trunk, lying fore-aft between the hip and the waist, clear of
+      the hip pitch actuator by `hip_ab_gap_m`;
+    - knee: on the thigh at `knee_along_thigh`; toe: on the shank at `toe_along_shank`;
+    - waist yaw / pitch: on their joints; neck yaw: inside the front trunk behind the neck base;
+    - neck pitch: on the neck link at `neck_pitch_along_neck`;
+    - head claw: tendon-driven, in the front trunk under the neck yaw actuator.
+
+    The mass model puts each actuator's mass at the centre returned here, and the MuJoCo export
+    draws the envelope at the same place.
+    """
+    mounts = catalog.actuator_mounts
+    for name in ("knee_along_thigh", "toe_along_shank", "neck_pitch_along_neck"):
+        if not 0.0 <= mounts[name] <= 1.0:
+            raise ValueError(f"actuator_mounts.{name} must be between 0 and 1")
+    if mounts["hip_ab_gap_m"] < 0.0:
+        raise ValueError("actuator_mounts.hip_ab_gap_m must be >= 0")
+    up = np.array([0.0, 0.0, 1.0])
+    rear_left = np.array([0.0, 1.0, 0.0])
+    result: dict[str, ActuatorPlacement] = {}
+
+    def spec(joint_type: str) -> tuple[str, tuple[float, ...]]:
+        return actuator_envelope_size(catalog.actuators[catalog.actuator_assignments[joint_type]])
+
+    def place(joint: str, joint_type: str, center: np.ndarray, long_axis: np.ndarray, side_axis: np.ndarray) -> None:
+        shape, size = spec(joint_type)
+        result[joint] = ActuatorPlacement(joint, joint_type, shape, size, np.array(center, dtype=float),
+                                          normalized(long_axis), normalized(side_axis))
+
+    place("waist_yaw", "waist_yaw", pose.yaw_joint, up, rear_left)
+    place("waist_pitch", "waist_pitch", pose.pitch_joint, pose.front_left, pose.front_forward)
+    pitch_shape, pitch_size = spec("hip_pitch")
+    ab_shape, ab_size = spec("hip_ab")
+    for leg in LEG_ORDER:
+        chain = legs[leg]
+        forward, outward, _down = pose.bases[leg]
+        toward_waist = -forward if leg.startswith("front") else forward
+        place(f"{leg}_hip_pitch", "hip_pitch",
+              chain.hip + outward * envelope_half_extent_m(pitch_shape, pitch_size, False), outward, forward)
+        clearance = (envelope_half_extent_m(pitch_shape, pitch_size, True)
+                     + envelope_half_extent_m(ab_shape, ab_size, False) + mounts["hip_ab_gap_m"])
+        place(f"{leg}_hip_ab", "hip_ab", chain.hip + toward_waist * clearance, toward_waist, outward)
+        place(f"{leg}_knee_bend", "knee_bend",
+              chain.hip + (chain.knee - chain.hip) * mounts["knee_along_thigh"], chain.knee - chain.hip, outward)
+        place(f"{leg}_toe_bend", "toe_bend",
+              chain.knee + (chain.toe_joint - chain.knee) * mounts["toe_along_shank"], chain.toe_joint - chain.knee, outward)
+    yaw_shape, yaw_size = spec("neck_yaw")
+    claw_shape, claw_size = spec("head_claw")
     if claw_shape != "box" or yaw_shape != "box":
         raise ValueError("head claw placement expects box envelopes for the head_claw and neck_yaw actuators")
-    return (
-        head.neck_origin
-        - pose.front_forward * (0.5 * claw_size[0])
-        - pose.front_up * (0.5 * yaw_size[2] + 0.5 * claw_size[2])
-    )
+    place("neck_yaw", "neck_yaw", head.neck_origin - pose.front_forward * (0.5 * yaw_size[0]),
+          pose.front_forward, pose.front_left)
+    place("neck_pitch", "neck_pitch",
+          head.neck_origin + (head.hinge - head.neck_origin) * mounts["neck_pitch_along_neck"],
+          head.hinge - head.neck_origin, pose.front_left)
+    place("head_claw", "head_claw",
+          head.neck_origin - pose.front_forward * (0.5 * claw_size[0])
+          - pose.front_up * (0.5 * yaw_size[2] + 0.5 * claw_size[2]),
+          pose.front_forward, pose.front_left)
+    return result
 
 
 def mounted_payload_position(
@@ -826,8 +952,9 @@ def build_mass_model_from_chains(
             )
         )
 
-    add_actuator_element(elements, catalog, "waist_yaw", "waist_yaw_actuator", pose.yaw_joint)
-    add_actuator_element(elements, catalog, "waist_pitch", "waist_pitch_actuator", pose.pitch_joint)
+    placements = actuator_placements(catalog, pose, legs, head)
+    add_actuator_element(elements, catalog, "waist_yaw", "waist_yaw_actuator", placements["waist_yaw"].center_m)
+    add_actuator_element(elements, catalog, "waist_pitch", "waist_pitch_actuator", placements["waist_pitch"].center_m)
 
     for leg_name, chain in legs.items():
         upper_len = description.viewer.links.upper_m
@@ -892,10 +1019,10 @@ def build_mass_model_from_chains(
                 ),
             ]
         )
-        add_actuator_element(elements, catalog, "hip_ab", f"{leg_name}_hip_ab_actuator", chain.hip, leg_name, 0)
-        add_actuator_element(elements, catalog, "hip_pitch", f"{leg_name}_hip_pitch_actuator", chain.hip, leg_name, 0)
-        add_actuator_element(elements, catalog, "knee_bend", f"{leg_name}_knee_bend_actuator", chain.knee, leg_name, 1)
-        add_actuator_element(elements, catalog, "toe_bend", f"{leg_name}_toe_bend_actuator", chain.toe_joint, leg_name, 2)
+        # Levels: 0 = carried by the trunk or the hip, 1 = on the thigh, 2 = on the shank.
+        for joint_type, level in (("hip_ab", 0), ("hip_pitch", 0), ("knee_bend", 1), ("toe_bend", 2)):
+            add_actuator_element(elements, catalog, joint_type, f"{leg_name}_{joint_type}_actuator",
+                                 placements[f"{leg_name}_{joint_type}"].center_m, leg_name, level)
 
     neck_len = float(np.linalg.norm(head.hinge - head.neck_origin))
     upper_jaw_len = float(np.linalg.norm(head.upper_tip - head.upper_hinge))
@@ -946,10 +1073,8 @@ def build_mass_model_from_chains(
             ),
         ]
     )
-    add_actuator_element(elements, catalog, "neck_yaw", "neck_yaw_actuator", head.neck_origin)
-    add_actuator_element(elements, catalog, "neck_pitch", "neck_pitch_actuator", head.neck_origin)
-    add_actuator_element(elements, catalog, "head_claw", "head_claw_actuator",
-                         head_claw_actuator_position(catalog, pose, head))
+    for joint in ("neck_yaw", "neck_pitch", "head_claw"):
+        add_actuator_element(elements, catalog, joint, f"{joint}_actuator", placements[joint].center_m)
 
     return MassModel(
         case_name=case_name,
@@ -1128,7 +1253,8 @@ def estimate_torques(
     claw_names = {"upper_claw_jaw", "lower_claw_jaw"}
     raw["neck_yaw"] = (
         inertia_torque(
-            named_elements(model, head_names),
+            # The neck yaw actuator's body turns with the neck; it sits behind the yaw axis.
+            named_elements(model, head_names | {"neck_yaw_actuator"}),
             model.head.neck_origin,
             model.pose.front_up,
             assumptions.neck_angular_accel_rad_s2,
@@ -1156,6 +1282,10 @@ def estimate_torques(
 
     for joint, (required, notes) in raw.items():
         actuator = actuator_for_joint(catalog, joint)
+        tendon = catalog.tendons.get(joint_type_for_name(joint))
+        actuator_torque = required if tendon is None else required / tendon.ratio
+        if tendon is not None:
+            notes += f"; {tendon.routing} cable, joint pulley {tendon.joint_pulley_radius_m * 1000:.4g} mm, spool {tendon.spool_radius_m * 1000:.4g} mm"
         rows.append(
             TorqueRow(
                 case_name=model.case_name,
@@ -1164,10 +1294,13 @@ def estimate_torques(
                 required_torque_nm=required,
                 continuous_torque_nm=actuator.continuous_torque_nm,
                 max_torque_nm=actuator.max_torque_nm,
-                continuous_margin=margin(actuator.continuous_torque_nm, required),
-                max_margin=margin(actuator.max_torque_nm, required),
+                continuous_margin=margin(actuator.continuous_torque_nm, actuator_torque),
+                max_margin=margin(actuator.max_torque_nm, actuator_torque),
                 notes=notes,
                 spring_torque_nm=spring_torques.get(joint, 0.0),
+                actuator_torque_nm=actuator_torque,
+                tendon_tension_n=0.0 if tendon is None else required / tendon.joint_pulley_radius_m,
+                tendon_stall_tension_n=0.0 if tendon is None else actuator.max_torque_nm / tendon.spool_radius_m,
             )
         )
     return rows
@@ -1222,6 +1355,9 @@ def write_torque_csv(rows: list[TorqueRow], path: Path) -> None:
         "continuous_margin",
         "max_margin",
         "spring_torque_nm",
+        "actuator_torque_nm",
+        "tendon_tension_n",
+        "tendon_stall_tension_n",
         "notes",
     ]
     with path.open("w", newline="", encoding="utf-8") as handle:
@@ -1239,6 +1375,9 @@ def write_torque_csv(rows: list[TorqueRow], path: Path) -> None:
                     "continuous_margin": fmt_margin(row.continuous_margin),
                     "max_margin": fmt_margin(row.max_margin),
                     "spring_torque_nm": f"{row.spring_torque_nm:.9g}",
+                    "actuator_torque_nm": f"{row.actuator_torque_nm:.9g}",
+                    "tendon_tension_n": f"{row.tendon_tension_n:.9g}",
+                    "tendon_stall_tension_n": f"{row.tendon_stall_tension_n:.9g}",
                     "notes": row.notes,
                 }
             )

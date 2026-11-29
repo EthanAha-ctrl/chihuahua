@@ -65,6 +65,11 @@ class KneeSpringInTorqueEstimateTest(unittest.TestCase):
             self.assertAlmostEqual(knee.spring_torque_nm, expected, places=12)
             self.assertGreater(knee.required_torque_nm, expected)
             self.assertEqual(rows[f"{leg}_hip_pitch"].spring_torque_nm, 0.0)
+            # The knee is cable-driven: tension = joint torque / joint pulley radius.
+            cable = catalog.tendons["knee_bend"]
+            self.assertAlmostEqual(knee.tendon_tension_n, knee.required_torque_nm / cable.joint_pulley_radius_m, places=9)
+            self.assertAlmostEqual(knee.actuator_torque_nm, knee.required_torque_nm / cable.ratio, places=12)
+            self.assertEqual(rows[f"{leg}_hip_pitch"].tendon_tension_n, 0.0)
 
 
 if __name__ == "__main__":

@@ -29,10 +29,12 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
   `torque = kp * (target - q) - kd * qdot`，再按各执行器的力矩上限限幅
   （`position_hold_torques`，kp = 25 N·m/rad，kd = 0.4 N·m·s/rad）。
 - 执行器外形包络：21 个执行器按 joint list 的 `envelope_shape` 与 `envelope_size_mm` 画成半透明的圆柱或长方体
-  （geom group 2，名字为 `<关节>_envelope`）。只作显示，不参与接触，不带质量。摆放规则写在
-  `mujoco_contact.actuator_envelopes`：髋俯仰在髋点、轴线横向、挂在腿平面外侧；髋外展在躯干内纵向平放，位于髋与腰之间；
-  膝的在大腿上，趾的在小腿上；腰的两个在各自关节上；颈偏航在前躯内，颈俯仰在颈段上；头爪是绳驱的，舵机在前躯里、颈偏航舵机的正下方，位置取自质量模型。
-  绳本身目前没有建模，头爪关节仍由一个理想的力矩执行器驱动。
+  （geom group 2，名字为 `<关节>_envelope`）。只作显示，不参与接触，不带质量。位置取自质量模型的
+  `mass_model.actuator_placements`，与执行器的质量点是同一处；可调的参数在机体描述的 `build.actuator_mounts.*`。
+  每个执行器挂在它所驱动关节的前一段连杆上：髋外展在躯干，髋俯仰在外展连杆，膝的在大腿，趾的在小腿。
+- 绳驱：膝、趾、头爪共 9 个关节各有一根 fixed tendon（`<关节>_cable`），系数是关节滑轮半径；电机作用在绳上，
+  gear 为 1 / 绕线轮半径。电机的控制量和 `actuator_force` 仍是舵机力矩，绳张力由 `mujoco_contact.cable_tensions_n` 给出。
+  闭环绳双向传力，没有摩擦与伸长。位置保持仍是关节空间的 PD，再按传动比折算成舵机力矩。
 - 膝关节的并联弹簧：参数（刚度、平衡角、offset、凹轮 a、b、phi0）作为
   `<custom><numeric name="knee_spring_front|rear">` 写进 MJCF。力矩是膝弯角的
   非线性函数（椭圆凹轮），MJCF 的被动元件表达不了，由 `KneeSpringField` 在每个
@@ -69,11 +71,39 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
 
 ## Entry Point
 
+回放用的命令都在这里。四条命令都会打开 MuJoCo 的原生窗口；走完之后机体停在最后一帧继续站着，关掉窗口即结束。
+
+| 想看什么 | 命令 |
+| --- | --- |
+| 站立（位置保持加膝部弹簧） | `uv run python -m src.components.b_mujoco_sim.view_mujoco` |
+| 静步，默认 2 个周期 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --walk` |
+| 对角小跑，4 个周期 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --walk --gait trot --cycles 4` |
+| 不加任何控制，滑块是原始力矩 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --no-hold` |
+
+`--cycles N` 改周期数，两种走法都适用。步长 30 mm、抬脚 20 mm、小跑的摆动 0.15 s 与四足着地 0.05 s 写在 `view_mujoco.py` 顶部的常量里。执行器的蓝色包络在 geom group 2，窗口里按 `2` 开关。
+
 Open the default MuJoCo stand model directly in MuJoCo's native GUI:
 
 ```bash
 uv run python -m src.components.b_mujoco_sim.view_mujoco
 ```
+
+Walk a static crawl (two cycles, 30 mm steps) instead of standing still:
+
+```bash
+uv run python -m src.components.b_mujoco_sim.view_mujoco --walk
+```
+
+Trot (diagonal pairs, not statically stable) instead of crawling:
+
+```bash
+uv run python -m src.components.b_mujoco_sim.view_mujoco --walk --gait trot --cycles 4
+```
+
+The walk is a's `crawl_walk` primitive tracked open loop: joint-space PD toward the interpolated IK frames,
+with the knee springs and cable drives active. There is no balance feedback; the plan itself keeps the
+COM inside the support triangle. `mujoco_contact.simulate_trajectory` runs the same thing headless and
+reports displacement, tilt, stray ground contacts, actuator torques and cable tensions.
 
 It refreshes the default MuJoCo MJCF in `artifacts/mujoco/mujoco_viewer/` and
 opens MuJoCo's viewer with every joint held at the exported pose, so the body

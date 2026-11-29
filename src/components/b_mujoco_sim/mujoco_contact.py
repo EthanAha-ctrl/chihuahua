@@ -479,17 +479,17 @@ def root_inertia_diag(model: basic_motion.MassModel) -> np.ndarray:
 def mass_element_body_name(element: basic_motion.MassElement) -> str:
     if element.leg is not None:
         leg = element.leg
+        # Each actuator rides on the link before its joint: hip abduction in the trunk, hip
+        # pitch on the abduction link, knee on the thigh, toe on the shank.
         if element.name.endswith("_hip_ab_actuator"):
+            return "waist_pitch_body" if leg.startswith("front") else "robot_free_root"
+        if element.name.endswith("_hip_pitch_actuator"):
             return f"{leg}_hip_ab_body"
-        if element.name.endswith("_upper_link") or element.name.endswith("_hip_pitch_actuator"):
+        if element.name.endswith("_upper_link") or element.name.endswith("_knee_bend_actuator"):
             return f"{leg}_hip_pitch_body"
-        if element.name.endswith("_lower_link") or element.name.endswith("_knee_bend_actuator"):
+        if element.name.endswith("_lower_link") or element.name.endswith("_toe_bend_actuator"):
             return f"{leg}_knee_body"
-        if (
-            element.name.endswith("_toe_link")
-            or element.name.endswith("_foot_pad")
-            or element.name.endswith("_toe_bend_actuator")
-        ):
+        if element.name.endswith("_toe_link") or element.name.endswith("_foot_pad"):
             return f"{leg}_toe_body"
         raise ValueError(f"unmapped leg mass element: {element.name}")
 
@@ -1286,17 +1286,27 @@ def mujoco_xml_tree(
         )
     add_joint_follower_equalities(root, live_hinges)
 
+    # The control of every motor is the actuator's own torque. Direct-drive joints take it as is.
+    # Cable-driven joints go through a fixed tendon whose coefficient is the joint pulley radius;
+    # the motor pulls the cable with tension = torque / spool radius, in either direction (loop).
     actuator = ET.SubElement(root, "actuator")
+    tendon_section: ET.Element | None = None
     for spec in active_joint_specs:
-        ET.SubElement(
-            actuator,
-            "motor",
-            name=f"{spec.name}_motor",
-            joint=spec.name,
-            gear="1",
-            ctrlrange=f"{xml_float(-spec.max_torque_nm)} {xml_float(spec.max_torque_nm)}",
-            forcerange=f"{xml_float(-spec.max_torque_nm)} {xml_float(spec.max_torque_nm)}",
-        )
+        torque_range = f"{xml_float(-spec.max_torque_nm)} {xml_float(spec.max_torque_nm)}"
+        cable = catalog.tendons.get(basic_motion.joint_type_for_name(spec.name))
+        if cable is None:
+            ET.SubElement(actuator, "motor", name=f"{spec.name}_motor", joint=spec.name, gear="1",
+                          ctrlrange=torque_range, forcerange=torque_range)
+            continue
+        if tendon_section is None:
+            tendon_section = ET.SubElement(root, "tendon")
+        fixed = ET.SubElement(tendon_section, "fixed", name=f"{spec.name}_cable")
+        ET.SubElement(fixed, "joint", joint=spec.name, coef=xml_float(cable.joint_pulley_radius_m))
+        # MuJoCo's actuator force is the motor output before the gear, i.e. the actuator torque;
+        # the gear (1 / spool radius) turns it into cable tension.
+        ET.SubElement(actuator, "motor", name=f"{spec.name}_motor", tendon=f"{spec.name}_cable",
+                      gear=xml_float(1.0 / cable.spool_radius_m), ctrlrange=torque_range,
+                      forcerange=torque_range)
 
     ET.SubElement(root, "sensor")
     # Parallel knee springs: parameters travel with the model; the torque itself is a nonlinear
@@ -1312,82 +1322,19 @@ def mujoco_xml_tree(
     return ET.ElementTree(root)
 
 
-@dataclass(frozen=True)
-class ActuatorEnvelope:
-    """One actuator's outer envelope placed in the export pose (world coordinates)."""
-
-    joint: str
-    body_name: str
-    shape: str
-    size_m: tuple[float, ...]
-    center_m: np.ndarray
-    long_axis: np.ndarray
-    side_axis: np.ndarray
-
-
-def envelope_half_extent_m(shape: str, size_m: tuple[float, ...], across_long_axis: bool) -> float:
-    if shape == "cylinder":
-        return 0.5 * (size_m[0] if across_long_axis else size_m[1])
-    return 0.5 * (max(size_m[1], size_m[2]) if across_long_axis else size_m[0])
-
-
 def actuator_envelopes(
     model: basic_motion.MassModel,
     catalog: basic_motion.PhysicalCatalog,
-) -> tuple[ActuatorEnvelope, ...]:
-    """Where each actuator sits. The motor is off the joint axis wherever a tendon can reach:
-
-    - hip pitch: on the hip, axis lateral, hanging outboard of the leg plane;
-    - hip abduction: inside the trunk, lying fore-aft between the hip and the waist, clear
-      of the hip pitch actuator;
-    - knee: on the thigh, lying along it; toe: on the shank, lying along it;
-    - waist yaw / pitch: on their joints; neck yaw: inside the front trunk behind the neck base;
-    - neck pitch: on the neck link;
-    - head claw: tendon-driven, in the front trunk under the neck yaw actuator (the position
-      is the mass model's, so mass and envelope cannot drift apart).
-    """
-    pose, head = model.pose, model.head
-    up = np.array([0.0, 0.0, 1.0])
-    rear_forward = np.array([1.0, 0.0, 0.0])
-    rear_left = np.array([0.0, 1.0, 0.0])
-
-    def spec(joint_type: str) -> tuple[str, tuple[float, ...]]:
-        return basic_motion.actuator_envelope_size(actuator_for_joint_type(catalog, joint_type))
-
-    result: list[ActuatorEnvelope] = []
-
-    def place(joint: str, joint_type: str, body: str, center: np.ndarray, long_axis: np.ndarray, side_axis: np.ndarray) -> None:
-        shape, size = spec(joint_type)
-        result.append(ActuatorEnvelope(joint, body, shape, size, np.array(center, dtype=float),
-                                       normalized(long_axis), normalized(side_axis)))
-
-    place("waist_yaw", "waist_yaw", "robot_free_root", pose.yaw_joint, up, rear_left)
-    place("waist_pitch", "waist_pitch", "waist_yaw_body", pose.pitch_joint, pose.front_left, pose.front_forward)
-    for leg in LEG_ORDER:
-        chain = model.legs[leg]
-        forward, outward, _down = pose.bases[leg]
-        front = leg.startswith("front")
-        trunk_body = "waist_pitch_body" if front else "robot_free_root"
-        toward_waist = -forward if front else forward
-        pitch_shape, pitch_size = spec("hip_pitch")
-        ab_shape, ab_size = spec("hip_ab")
-        place(f"{leg}_hip_pitch", "hip_pitch", f"{leg}_hip_ab_body",
-              chain.hip + outward * envelope_half_extent_m(pitch_shape, pitch_size, False), outward, forward)
-        clearance = envelope_half_extent_m(pitch_shape, pitch_size, True) + envelope_half_extent_m(ab_shape, ab_size, False)
-        place(f"{leg}_hip_ab", "hip_ab", trunk_body, chain.hip + toward_waist * clearance, toward_waist, outward)
-        place(f"{leg}_knee_bend", "knee_bend", f"{leg}_hip_pitch_body",
-              0.5 * (chain.hip + chain.knee), chain.knee - chain.hip, outward)
-        place(f"{leg}_toe_bend", "toe_bend", f"{leg}_knee_body",
-              0.5 * (chain.knee + chain.toe_joint), chain.toe_joint - chain.knee, outward)
-    _neck_shape, neck_size = spec("neck_yaw")
-    place("neck_yaw", "neck_yaw", "waist_pitch_body",
-          head.neck_origin - pose.front_forward * (0.5 * neck_size[0]), pose.front_forward, pose.front_left)
-    place("neck_pitch", "neck_pitch", "neck_pitch_body",
-          0.5 * (head.neck_origin + head.hinge), head.hinge - head.neck_origin, pose.front_left)
-    claw_mass = [element for element in model.elements if element.name == "head_claw_actuator"]
-    if len(claw_mass) != 1:
-        raise ValueError("mass model must contain exactly one head_claw_actuator element")
-    place("head_claw", "head_claw", "waist_pitch_body", claw_mass[0].com_m, pose.front_forward, pose.front_left)
+) -> tuple[tuple[basic_motion.ActuatorPlacement, str], ...]:
+    """Each actuator's placement (from the mass model's rule) with the MuJoCo body that carries it."""
+    elements = {element.name: element for element in model.elements}
+    placements = basic_motion.actuator_placements(catalog, model.pose, model.legs, model.head)
+    result = []
+    for joint, placement in placements.items():
+        element = elements.get(f"{joint}_actuator")
+        if element is None:
+            raise ValueError(f"mass model has no element for actuator {joint}")
+        result.append((placement, mass_element_body_name(element)))
     return tuple(result)
 
 
@@ -1399,20 +1346,20 @@ def add_actuator_envelope_geoms(
 ) -> None:
     """Draw the actuator envelopes. They are visual only: no contact, no mass."""
     bodies = {body.get("name"): body for body in world.iter("body")}
-    for envelope in actuator_envelopes(model, catalog):
-        if envelope.body_name not in bodies or envelope.body_name not in body_origins:
-            raise ValueError(f"actuator envelope {envelope.joint}: body {envelope.body_name!r} is not in the model")
-        local = envelope.center_m - np.array(body_origins[envelope.body_name], dtype=float)
+    for envelope, body_name in actuator_envelopes(model, catalog):
+        if body_name not in bodies or body_name not in body_origins:
+            raise ValueError(f"actuator envelope {envelope.joint}: body {body_name!r} is not in the model")
+        local = envelope.center_m - np.array(body_origins[body_name], dtype=float)
         common = dict(name=f"{envelope.joint}_envelope", material="actuator_envelope",
                       contype="0", conaffinity="0", group="2", mass="0")
         if envelope.shape == "cylinder":
             half = envelope.long_axis * (0.5 * envelope.size_m[1])
-            ET.SubElement(bodies[envelope.body_name], "geom", type="cylinder",
+            ET.SubElement(bodies[body_name], "geom", type="cylinder",
                           fromto=xml_vec([*(local - half), *(local + half)]),
                           size=xml_float(0.5 * envelope.size_m[0]), **common)
         else:
             side = normalized(envelope.side_axis - envelope.long_axis * float(envelope.side_axis @ envelope.long_axis))
-            ET.SubElement(bodies[envelope.body_name], "geom", type="box", pos=xml_vec(local),
+            ET.SubElement(bodies[body_name], "geom", type="box", pos=xml_vec(local),
                           xyaxes=xml_vec([*envelope.long_axis, *side]),
                           size=xml_vec([0.5 * value for value in envelope.size_m]), **common)
 
@@ -1709,10 +1656,48 @@ class KneeSpringField:
             data.qfrc_applied[dof] = -slope * spring.torque_nm(bend)
 
 
+def actuator_transmissions(model: Any) -> tuple[np.ndarray, np.ndarray]:
+    """Per actuator: the joint it drives and the joint torque produced by one unit of control.
+
+    Direct drive: the gear. Cable drive: gear (1 / spool radius) times the tendon coefficient
+    (joint pulley radius).
+    """
+    import mujoco
+
+    joint_ids = np.zeros(model.nu, dtype=int)
+    torque_per_ctrl = np.zeros(model.nu)
+    for index in range(model.nu):
+        target = int(model.actuator_trnid[index, 0])
+        gear = float(model.actuator_gear[index, 0])
+        if model.actuator_trntype[index] == mujoco.mjtTrn.mjTRN_JOINT:
+            joint_ids[index], torque_per_ctrl[index] = target, gear
+        elif model.actuator_trntype[index] == mujoco.mjtTrn.mjTRN_TENDON:
+            if int(model.tendon_num[target]) != 1:
+                raise ValueError("cable tendons are expected to wrap exactly one joint")
+            wrap = int(model.tendon_adr[target])
+            joint_ids[index] = int(model.wrap_objid[wrap])
+            torque_per_ctrl[index] = gear * float(model.wrap_prm[wrap])
+        else:
+            raise ValueError(f"actuator {index}: unsupported transmission type")
+    return joint_ids, torque_per_ctrl
+
+
 def actuated_joint_addresses(model: Any) -> tuple[np.ndarray, np.ndarray]:
     """qpos and dof addresses of the joint driven by each actuator, in actuator order."""
-    joint_ids = model.actuator_trnid[:, 0]
+    joint_ids, _torque_per_ctrl = actuator_transmissions(model)
     return model.jnt_qposadr[joint_ids], model.jnt_dofadr[joint_ids]
+
+
+def cable_tensions_n(model: Any, data: Any) -> dict[str, float]:
+    """Tension in each cable: actuator torque times the gear (1 / spool radius)."""
+    import mujoco
+
+    return {
+        mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_TENDON, int(model.actuator_trnid[index, 0])):
+            float(data.actuator_force[index] * model.actuator_gear[index, 0])
+        for index in range(model.nu)
+        if model.actuator_trntype[index] == mujoco.mjtTrn.mjTRN_TENDON
+    }
 
 
 def position_hold_torques(
@@ -1722,10 +1707,12 @@ def position_hold_torques(
     kp_nm_per_rad: float = DEFAULT_HOLD_KP_NM_PER_RAD,
     kd_nm_s_per_rad: float = DEFAULT_HOLD_KD_NM_S_PER_RAD,
 ) -> np.ndarray:
-    """PD torques that hold each actuated joint at `target_qpos`, clipped to the actuator force range."""
-    qpos_adr, dof_adr = actuated_joint_addresses(model)
-    torques = kp_nm_per_rad * (target_qpos - data.qpos[qpos_adr]) - kd_nm_s_per_rad * data.qvel[dof_adr]
-    return np.clip(torques, model.actuator_forcerange[:, 0], model.actuator_forcerange[:, 1])
+    """Actuator torques that hold each actuated joint at `target_qpos` with a joint-space PD law,
+    clipped to the actuator torque range."""
+    joint_ids, torque_per_ctrl = actuator_transmissions(model)
+    qpos_adr, dof_adr = model.jnt_qposadr[joint_ids], model.jnt_dofadr[joint_ids]
+    joint_torques = kp_nm_per_rad * (target_qpos - data.qpos[qpos_adr]) - kd_nm_s_per_rad * data.qvel[dof_adr]
+    return np.clip(joint_torques / torque_per_ctrl, model.actuator_ctrlrange[:, 0], model.actuator_ctrlrange[:, 1])
 
 
 class StandingHold:
@@ -1749,6 +1736,126 @@ class StandingHold:
         data.ctrl[:] = position_hold_torques(model, data, self.target_qpos, kp_nm_per_rad, kd_nm_s_per_rad)
         if self.springs is not None:
             self.springs.apply(data)
+
+
+@dataclass(frozen=True)
+class TrajectoryTrackingResult:
+    duration_s: float
+    root_displacement_m: np.ndarray
+    planned_displacement_m: np.ndarray
+    min_root_height_m: float
+    initial_root_height_m: float
+    max_tilt_deg: float
+    max_joint_error_rad: float
+    non_foot_ground_contacts: tuple[str, ...]
+    peak_torque_nm: dict[str, float]
+    rms_torque_nm: dict[str, float]
+    peak_cable_tension_n: dict[str, float]
+
+
+def trajectory_joint_targets(model: Any, frames: list[ik.TrajectoryFrame]) -> tuple[np.ndarray, np.ndarray]:
+    """Frame times and, per frame, the target position of each actuated joint.
+
+    The exported model has every joint at zero in the pose of `frames[0]`, so a leg joint's target
+    is its IK angle minus its angle in that frame. Joints the trajectory does not move stay at zero.
+    """
+    import mujoco
+
+    joint_ids, _torque_per_ctrl = actuator_transmissions(model)
+    names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, int(joint_id)) for joint_id in joint_ids]
+    reference = frames[0]
+    targets = np.zeros((len(frames), model.nu))
+    for row, frame in enumerate(frames):
+        for column, name in enumerate(names):
+            for leg in LEG_ORDER:
+                if name.startswith(f"{leg}_"):
+                    joint = name[len(leg) + 1:]
+                    targets[row, column] = (
+                        frame.ik_solutions[leg].angles_rad[joint] - reference.ik_solutions[leg].angles_rad[joint]
+                    )
+    return np.array([frame.time_s for frame in frames]), targets
+
+
+def simulate_trajectory(
+    xml_path: Path,
+    frames: list[ik.TrajectoryFrame],
+    settle_s: float = 0.5,
+    kp_nm_per_rad: float = DEFAULT_HOLD_KP_NM_PER_RAD,
+    kd_nm_s_per_rad: float = DEFAULT_HOLD_KD_NM_S_PER_RAD,
+    on_step: Any = None,
+) -> TrajectoryTrackingResult:
+    """Track an IK trajectory open loop: joint-space PD toward the interpolated frame targets,
+    with the knee springs acting. The model must have been exported in the pose of `frames[0]`.
+    There is no balance feedback; the trajectory itself has to be statically stable.
+    """
+    import mujoco
+
+    if len(frames) < 2:
+        raise ValueError("a trajectory needs at least two frames")
+    model = mujoco.MjModel.from_xml_path(str(xml_path))
+    data = mujoco.MjData(model)
+    hold = StandingHold(model, data)
+    times, targets = trajectory_joint_targets(model, frames)
+    joint_ids, _torque_per_ctrl = actuator_transmissions(model)
+    qpos_adr = model.jnt_qposadr[joint_ids]
+    names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, index) for index in range(model.nu)]
+    ground = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "ground")
+
+    # Let the body settle on its feet first, then start the clock of the trajectory.
+    while data.time < settle_s:
+        hold.apply(model, data, kp_nm_per_rad, kd_nm_s_per_rad)
+        mujoco.mj_step(model, data)
+    start_xyz = data.qpos[:3].copy()
+    min_height = float(data.qpos[2])
+    max_tilt = 0.0
+    max_error = 0.0
+    squared = np.zeros(model.nu)
+    peak = np.zeros(model.nu)
+    peak_tension: dict[str, float] = {}
+    stray: set[str] = set()
+    samples = 0
+    duration = float(times[-1])
+    while data.time - settle_s < duration:
+        clock = data.time - settle_s
+        target = np.array([np.interp(clock, times, targets[:, column]) for column in range(model.nu)])
+        hold.target_qpos = target
+        hold.apply(model, data, kp_nm_per_rad, kd_nm_s_per_rad)
+        mujoco.mj_step(model, data)
+        if not np.isfinite(data.qpos).all():
+            raise RuntimeError(f"trajectory tracking diverged at t={clock:.3f} s")
+        min_height = min(min_height, float(data.qpos[2]))
+        # Tilt of the body's vertical axis away from world up.
+        up_z = float(data.xmat[1].reshape(3, 3)[2, 2])
+        max_tilt = max(max_tilt, math.degrees(math.acos(max(-1.0, min(1.0, up_z)))))
+        max_error = max(max_error, float(np.abs(target - data.qpos[qpos_adr]).max()))
+        squared += data.actuator_force ** 2
+        peak = np.maximum(peak, np.abs(data.actuator_force))
+        for cable, tension in cable_tensions_n(model, data).items():
+            peak_tension[cable] = max(peak_tension.get(cable, 0.0), abs(tension))
+        for index in range(data.ncon):
+            contact = data.contact[index]
+            if ground in (contact.geom1, contact.geom2):
+                other = contact.geom2 if contact.geom1 == ground else contact.geom1
+                name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, other) or ""
+                if not name.endswith("_foot_contact"):
+                    stray.add(name)
+        samples += 1
+        if on_step is not None:
+            on_step(model, data)
+    last = frames[-1]
+    return TrajectoryTrackingResult(
+        duration_s=duration,
+        root_displacement_m=data.qpos[:3] - start_xyz,
+        planned_displacement_m=np.array([last.body_xy_m[0], last.body_xy_m[1], 0.0]),
+        min_root_height_m=min_height,
+        initial_root_height_m=float(start_xyz[2]),
+        max_tilt_deg=max_tilt,
+        max_joint_error_rad=max_error,
+        non_foot_ground_contacts=tuple(sorted(stray)),
+        peak_torque_nm={name: float(value) for name, value in zip(names, peak)},
+        rms_torque_nm={name: float(value) for name, value in zip(names, np.sqrt(squared / samples))},
+        peak_cable_tension_n=peak_tension,
+    )
 
 
 def simulate_position_hold(

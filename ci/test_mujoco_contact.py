@@ -99,7 +99,8 @@ class MujocoMujocoContactTest(unittest.TestCase):
             self.assertEqual(root.findall("./actuator/position"), [])
             motors = root.findall("./actuator/motor")
             self.assertEqual(len(motors), 21)
-            motor_joints = {motor.attrib["joint"] for motor in motors}
+            # A motor drives a joint directly, or the cable named after the joint.
+            motor_joints = {motor.attrib["joint"] if "joint" in motor.attrib else motor.attrib["tendon"].removesuffix("_cable") for motor in motors}
             self.assertIn("waist_yaw", motor_joints)
             self.assertIn("rear_right_toe_bend", motor_joints)
             self.assertIn("head_claw", motor_joints)
