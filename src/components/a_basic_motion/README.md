@@ -161,6 +161,12 @@ uv run python -m src.components.b_mujoco_sim.view_mujoco --walk
 uv run python -m src.components.b_mujoco_sim.view_mujoco --walk --gait trot --cycles 4
 ```
 
+原地起跳（开 MuJoCo 窗口，反复跳，终端里打印每次的跳高；加 `--record` 则不开窗口、录成 GIF）：
+
+```bash
+uv run python -m src.components.b_mujoco_sim.view_mujoco --jump
+```
+
 运动基元有 `stand`、`crawl_step` 与 `crawl_walk`。`crawl_walk` 是静步：每次只抬一条腿（顺序为左后、左前、右后、右前），抬腿前机体先平移，使质心落进其余三足的支撑三角形内至少 `--com-margin-m`（默认 12 mm）；机体走路时比站立低 `--body-drop-m`（默认 6 mm），免得腿向侧面够的时候膝伸直到限位。`trot_walk` 是对角小跑：左前与右后、右前与左后两对腿轮流同时摆动，机体匀速前移，两次摆动之间四足同时着地 `--overlap-time-s`（默认 0.05 s）。摆动时只有一条对角线支撑，所以这些帧必然通不过支撑多边形检查，这是小跑的性质，其余三项检查照常。两种走法都有自己的节拍（`--cycles`、`--shift-time-s`、`--swing-time-s`、`--frame-dt-s`），不使用 `--frame-count`、`--duration-s` 和 `--swing-leg`。足端目标与质量模型都在机体坐标系里，机体在地面上走到了哪里记在每帧的 `body_xy_m`。每条腿的 `hip_ab`、`hip_pitch`、`knee_bend`、`toe_bend` 由阻尼最小二乘求解。每一帧检查四项：IK 残差、持续力矩裕度、关节限位裕度、COM 是否落在支撑多边形内。输出到 `artifacts/ik/ik_control/`：
 
 - `joint_commands.csv`

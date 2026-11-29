@@ -18,13 +18,23 @@ from src.components.b_mujoco_sim import mujoco_contact as mujoco
 OUT_DIR = Path("artifacts/mujoco/mujoco_viewer")
 
 
-def build_default_case() -> mujoco.MujocoCase:
+def build_default_case(cable_speedup: float = 1.0) -> mujoco.MujocoCase:
+    """The default model. `cable_speedup` is a what-if that leaves the body description alone:
+    the knee and toe spools are made that many times larger than their joint pulleys, so those
+    joints turn that many times faster and give that many times less torque."""
+    if cable_speedup <= 0.0:
+        raise ValueError("cable_speedup must be > 0")
     description = load_dog_description(DEFAULT_DESCRIPTION_PATH)
+    selection = description.catalog_selection()
+    if cable_speedup != 1.0:
+        for joint_type in ("knee_bend", "toe_bend"):
+            cable = selection["tendons"][joint_type]
+            cable["spool_radius_m"] = float(cable["joint_pulley_radius_m"]) * cable_speedup
     catalog = basic_motion.load_catalog(
         basic_motion.DEFAULT_MATERIALS_PATH,
         basic_motion.DEFAULT_ACTUATORS_PATH,
         basic_motion.DEFAULT_BATTERIES_PATH,
-        **description.catalog_selection(),
+        **selection,
     )
     return mujoco.build_mujoco_case(
         description,
@@ -117,6 +127,88 @@ def launch_walk_viewer(mjcf_path: Path, walk: ik.IkCase) -> None:
         mj.set_mjcb_control(None)
 
 
+JUMP_CROUCH_DROP_M = 0.020
+
+
+class GifRecorder:
+    """Collects offscreen frames from a headless simulation and writes them as a GIF."""
+
+    def __init__(self, frame_dt_s: float = 0.02, width: int = 720, height: int = 480) -> None:
+        self.frame_dt_s = frame_dt_s
+        self.size = (width, height)
+        self.frames: list = []
+        self.renderer = None
+        self.next_time_s = 0.0
+
+    def __call__(self, model, data) -> None:
+        import mujoco as mj
+        from PIL import Image
+
+        if self.renderer is None:
+            model.vis.global_.offwidth, model.vis.global_.offheight = self.size
+            self.renderer = mj.Renderer(model, self.size[1], self.size[0])
+        if data.time < self.next_time_s:
+            return
+        self.next_time_s = data.time + self.frame_dt_s
+        camera = mj.MjvCamera()
+        camera.type = mj.mjtCamera.mjCAMERA_FREE
+        camera.lookat[:] = (0.05, 0.0, 0.16)
+        camera.azimuth, camera.elevation, camera.distance = 110.0, -8.0, 0.95
+        self.renderer.update_scene(data, camera=camera)
+        self.frames.append(Image.fromarray(self.renderer.render()))
+
+    def save(self, path: Path) -> None:
+        if not self.frames:
+            raise ValueError("no frames were recorded")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.frames[0].save(path, save_all=True, append_images=self.frames[1:],
+                            duration=int(round(self.frame_dt_s * 1000)), loop=0)
+        self.renderer.close()
+
+
+def run_jump(mjcf_path: Path, crouch_drop_m: float, gif_path: Path, full_stroke: bool = False) -> mujoco.JumpResult:
+    """Simulate a standing jump headless, record it, and print how high it went."""
+    description = load_dog_description(DEFAULT_DESCRIPTION_PATH)
+    recorder = GifRecorder()
+    result = mujoco.simulate_jump(mjcf_path, description, crouch_drop_m, on_step=recorder, synchronized=full_stroke)
+    recorder.save(gif_path)
+    body_height = description.viewer.body_z_m
+    print(f"crouch: {crouch_drop_m * 1000:.0f} mm, took off: {result.took_off}")
+    print(f"jump height (COM rise above standing): {result.apex_com_rise_m * 1000:.1f} mm "
+          f"= {result.apex_com_rise_m / body_height:.2f} body heights (hip height {body_height * 1000:.0f} mm)")
+    print(f"COM rise after the last foot left the ground: {result.flight_com_rise_m * 1000:.1f} mm")
+    print(f"foot clearance: {result.max_foot_clearance_m * 1000:.1f} mm, take-off speed: {result.takeoff_speed_m_s:.2f} m/s, "
+          f"airborne: {result.airborne_time_s:.2f} s")
+    if result.non_foot_ground_contacts:
+        print(f"parts other than feet touched the ground: {', '.join(result.non_foot_ground_contacts)}")
+    print(f"recording: {gif_path}")
+    return result
+
+
+def launch_jump_viewer(mjcf_path: Path, crouch_drop_m: float, full_stroke: bool = False) -> None:
+    """Open MuJoCo's GUI and jump on the spot, again and again, printing each jump's height."""
+    import mujoco as mj
+    import mujoco.viewer as mj_viewer
+
+    description = load_dog_description(DEFAULT_DESCRIPTION_PATH)
+    body_height = description.viewer.body_z_m
+    print("solving the crouch and extension poses (a few seconds)...")
+    poses = mujoco.jump_poses(description, crouch_drop_m)
+    model = mj.MjModel.from_xml_path(str(mjcf_path))
+    data = mj.MjData(model)
+
+    def report(rise_m: float, takeoff_speed_m_s: float) -> None:
+        print(f"jump height: {rise_m * 1000:.1f} mm = {rise_m / body_height:.2f} body heights, "
+              f"take-off speed {takeoff_speed_m_s:.2f} m/s")
+
+    controller = mujoco.JumpController(model, data, poses, synchronized=full_stroke, on_jump=report)
+    mj.set_mjcb_control(controller.apply)
+    try:
+        mj_viewer.launch(model, data)
+    finally:
+        mj.set_mjcb_control(None)
+
+
 def launch_viewer(mjcf_path: Path, hold: bool = True) -> None:
     """Open MuJoCo's GUI. With `hold`, every joint is held at the exported pose so the body stands."""
     import mujoco as mj
@@ -151,7 +243,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gait", choices=("crawl", "trot"), default="crawl",
                         help="With --walk: static crawl (one leg at a time) or trot (diagonal pairs).")
     parser.add_argument("--cycles", type=int, default=2, help="With --walk: number of gait cycles.")
+    parser.add_argument("--jump", action="store_true",
+                        help="Jump on the spot in the MuJoCo window, repeatedly; each jump's height is printed.")
+    parser.add_argument("--record", action="store_true",
+                        help="With --jump: no window; simulate one jump, print the numbers and save a GIF.")
+    parser.add_argument("--crouch-mm", type=float, default=JUMP_CROUCH_DROP_M * 1000,
+                        help="With --jump: how far the body crouches before the push.")
+    parser.add_argument("--cable-speedup", type=float, default=1.0,
+                        help="With --jump: what-if, knee and toe cables geared this many times faster "
+                             "(and weaker). Does not change the body description.")
+    parser.add_argument("--full-stroke", action="store_true",
+                        help="With --jump: pace every joint to the slowest one so the feet stay planted "
+                             "until the legs are straight, instead of sending all joints to extension at once.")
     args = parser.parse_args(argv)
+    if args.jump and (args.walk or args.no_hold):
+        parser.error("--jump cannot be combined with --walk or --no-hold")
+    if args.jump:
+        case = build_default_case(args.cable_speedup)
+        if args.cable_speedup != 1.0:
+            print(f"what-if: knee and toe cables geared {args.cable_speedup:g}x for speed")
+        if args.record:
+            run_jump(case.mjcf_path, args.crouch_mm / 1000.0, OUT_DIR / "jump.gif", args.full_stroke)
+        else:
+            print(f"Opening MuJoCo viewer: {case.mjcf_path}")
+            launch_jump_viewer(case.mjcf_path, args.crouch_mm / 1000.0, args.full_stroke)
+        return 0
     if args.walk and args.no_hold:
         parser.error("--walk needs the joint position controller; do not combine it with --no-hold")
     case = build_default_case()

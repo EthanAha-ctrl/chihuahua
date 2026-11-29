@@ -1218,6 +1218,8 @@ def mujoco_xml_tree(
     model_name = "chihuahua_mujoco_viewer_safe" if case.viewer_safe else "chihuahua_mujoco_first_light"
     root = ET.Element("mujoco", model=model_name)
     ET.SubElement(root, "compiler", angle="degree", coordinate="local", autolimits="true")
+    # Each motor carries its actuator's no-load speed (rad/s) as user data, for the torque-speed limit.
+    ET.SubElement(root, "size", nuser_actuator="1")
     ET.SubElement(root, "option", timestep="0.002", integrator="RK4", gravity=f"0 0 {-GRAVITY_M_S2:.6g}")
     add_default(root, friction_coeff)
     add_mujoco_assets(root)
@@ -1293,10 +1295,19 @@ def mujoco_xml_tree(
     tendon_section: ET.Element | None = None
     for spec in active_joint_specs:
         torque_range = f"{xml_float(-spec.max_torque_nm)} {xml_float(spec.max_torque_nm)}"
-        cable = catalog.tendons.get(basic_motion.joint_type_for_name(spec.name))
+        joint_type = basic_motion.joint_type_for_name(spec.name)
+        cable = catalog.tendons.get(joint_type)
+        source = actuator_for_joint_type(catalog, joint_type)
+        try:
+            no_load_speed = float(source.properties["max_speed_rad_s"])
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"{source.name}: max_speed_rad_s is required for the torque-speed limit") from exc
+        if no_load_speed <= 0.0:
+            raise ValueError(f"{source.name}: max_speed_rad_s must be > 0")
+        speed = xml_float(no_load_speed)
         if cable is None:
             ET.SubElement(actuator, "motor", name=f"{spec.name}_motor", joint=spec.name, gear="1",
-                          ctrlrange=torque_range, forcerange=torque_range)
+                          ctrlrange=torque_range, forcerange=torque_range, user=speed)
             continue
         if tendon_section is None:
             tendon_section = ET.SubElement(root, "tendon")
@@ -1306,7 +1317,7 @@ def mujoco_xml_tree(
         # the gear (1 / spool radius) turns it into cable tension.
         ET.SubElement(actuator, "motor", name=f"{spec.name}_motor", tendon=f"{spec.name}_cable",
                       gear=xml_float(1.0 / cable.spool_radius_m), ctrlrange=torque_range,
-                      forcerange=torque_range)
+                      forcerange=torque_range, user=speed)
 
     ET.SubElement(root, "sensor")
     # Parallel knee springs: parameters travel with the model; the torque itself is a nonlinear
@@ -1706,13 +1717,40 @@ def position_hold_torques(
     target_qpos: np.ndarray,
     kp_nm_per_rad: float = DEFAULT_HOLD_KP_NM_PER_RAD,
     kd_nm_s_per_rad: float = DEFAULT_HOLD_KD_NM_S_PER_RAD,
+    speed_limited: bool = True,
+    transmissions: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
     """Actuator torques that hold each actuated joint at `target_qpos` with a joint-space PD law,
-    clipped to the actuator torque range."""
-    joint_ids, torque_per_ctrl = actuator_transmissions(model)
+    clipped to what the actuator can give.
+
+    `transmissions` is the result of `actuator_transmissions(model)`; pass it when calling every
+    step, since it does not change during a simulation.
+
+    With `speed_limited`, the limit is the linear torque-speed line of a DC motor: stall torque at
+    rest, falling to zero at the no-load speed. Past the no-load speed the line goes negative,
+    so an actuator driven faster than it can turn brakes the joint.
+    """
+    joint_ids, torque_per_ctrl = transmissions if transmissions is not None else actuator_transmissions(model)
     qpos_adr, dof_adr = model.jnt_qposadr[joint_ids], model.jnt_dofadr[joint_ids]
     joint_torques = kp_nm_per_rad * (target_qpos - data.qpos[qpos_adr]) - kd_nm_s_per_rad * data.qvel[dof_adr]
-    return np.clip(joint_torques / torque_per_ctrl, model.actuator_ctrlrange[:, 0], model.actuator_ctrlrange[:, 1])
+    lower, upper = actuator_torque_bounds(model, data, speed_limited, (joint_ids, torque_per_ctrl))
+    return np.clip(joint_torques / torque_per_ctrl, lower, upper)
+
+
+def actuator_torque_bounds(
+    model: Any,
+    data: Any,
+    speed_limited: bool = True,
+    transmissions: tuple[np.ndarray, np.ndarray] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Lowest and highest torque each actuator can give at its current speed."""
+    stall = model.actuator_ctrlrange[:, 1]
+    if not speed_limited:
+        return -stall, stall.copy()
+    joint_ids, torque_per_ctrl = transmissions if transmissions is not None else actuator_transmissions(model)
+    # Actuator speed = joint speed times the transmission ratio.
+    relative_speed = data.qvel[model.jnt_dofadr[joint_ids]] * torque_per_ctrl / model.actuator_user[:, 0]
+    return -stall * (1.0 + relative_speed), stall * (1.0 - relative_speed)
 
 
 class StandingHold:
@@ -1725,6 +1763,7 @@ class StandingHold:
         qpos_adr, _dof_adr = actuated_joint_addresses(model)
         self.target_qpos = data.qpos[qpos_adr].copy()
         self.springs = KneeSpringField(model) if knee_springs else None
+        self.transmissions = actuator_transmissions(model)
 
     def apply(
         self,
@@ -1732,8 +1771,10 @@ class StandingHold:
         data: Any,
         kp_nm_per_rad: float = DEFAULT_HOLD_KP_NM_PER_RAD,
         kd_nm_s_per_rad: float = DEFAULT_HOLD_KD_NM_S_PER_RAD,
+        speed_limited: bool = True,
     ) -> None:
-        data.ctrl[:] = position_hold_torques(model, data, self.target_qpos, kp_nm_per_rad, kd_nm_s_per_rad)
+        data.ctrl[:] = position_hold_torques(
+            model, data, self.target_qpos, kp_nm_per_rad, kd_nm_s_per_rad, speed_limited, self.transmissions)
         if self.springs is not None:
             self.springs.apply(data)
 
@@ -1856,6 +1897,337 @@ def simulate_trajectory(
         rms_torque_nm={name: float(value) for name, value in zip(names, np.sqrt(squared / samples))},
         peak_cable_tension_n=peak_tension,
     )
+
+
+@dataclass(frozen=True)
+class JumpResult:
+    crouch_drop_m: float
+    took_off: bool
+    standing_com_height_m: float
+    # Centre-of-mass rise above its standing height: the jump height.
+    apex_com_rise_m: float
+    # Of that, the part gained in the air after the last foot left the ground.
+    flight_com_rise_m: float
+    max_foot_clearance_m: float
+    takeoff_speed_m_s: float
+    airborne_time_s: float
+    crouch_reach_error_m: float
+    extend_reach_error_m: float
+    peak_torque_nm: dict[str, float]
+    non_foot_ground_contacts: tuple[str, ...]
+
+
+def leg_joint_targets(model: Any, solutions: Mapping[str, ik.LegIKSolution],
+                      reference: Mapping[str, ik.LegIKSolution]) -> np.ndarray:
+    """Per-actuator joint targets for a leg pose, relative to the pose the model was exported in."""
+    import mujoco
+
+    joint_ids, _torque_per_ctrl = actuator_transmissions(model)
+    targets = np.zeros(model.nu)
+    for column, joint_id in enumerate(joint_ids):
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, int(joint_id))
+        for leg in LEG_ORDER:
+            if name.startswith(f"{leg}_"):
+                joint = name[len(leg) + 1:]
+                targets[column] = solutions[leg].angles_rad[joint] - reference[leg].angles_rad[joint]
+    return targets
+
+
+def jump_poses(
+    description: DogDescription,
+    crouch_drop_m: float,
+    extend_rise_m: float = 0.03,
+    splay_m: float = 0.0,
+) -> dict[str, dict[str, ik.LegIKSolution]]:
+    """The three leg poses of a jump: stand, crouch and full extension.
+
+    With `splay_m` the feet are set apart fore-aft in the crouch and the extension (see
+    ik.body_height_pose). The extension asks for more height than the legs have, so its
+    inverse kinematics runs every seed to the end; compute it once when simulating many jumps.
+    """
+    stand = ik.body_height_pose(description, 0.0)
+    seed = {leg: solution.angles_rad for leg, solution in stand.items()}
+    return {
+        "stand": stand,
+        "crouch": ik.body_height_pose(description, crouch_drop_m, seed, splay_m),
+        "extend": ik.body_height_pose(description, -extend_rise_m, seed, splay_m),
+    }
+
+
+def simulate_jump(
+    xml_path: Path,
+    description: DogDescription,
+    crouch_drop_m: float,
+    extend_rise_m: float = 0.03,
+    crouch_time_s: float = 0.6,
+    hold_time_s: float = 0.3,
+    push_kp_nm_per_rad: float = 400.0,
+    flight_time_s: float = 0.8,
+    speed_limited: bool = True,
+    on_step: Any = None,
+    splay_m: float = 0.0,
+    synchronized: bool = False,
+    retract_for_landing: bool = True,
+    poses: Mapping[str, Mapping[str, ik.LegIKSolution]] | None = None,
+) -> JumpResult:
+    """Standing vertical jump: crouch, then push every leg joint toward full extension as hard as
+    the actuators allow, then hold the stand pose for the landing.
+
+    The push is a stiff joint-space PD, so each actuator saturates at its torque-speed limit.
+    By default every joint is sent to the extended pose at once, and the fast hips get there
+    long before the slow knees. With `synchronized`, the target moves from the crouch to the
+    extended pose along a straight line in joint space, at the pace of the slowest joint (90%
+    of its no-load speed), so the feet stay planted until the legs are straight. Without
+    `retract_for_landing` the legs stay extended after the apex too. `poses` may carry
+    precomputed `stand`, `crouch` and `extend` leg solutions, to skip the inverse kinematics.
+    The knee springs act throughout. The legs stay extended until the apex, so the foot clearance
+    is not inflated by tucking the legs up. Jump height is the rise of the centre of mass above
+    its standing height.
+    """
+    import mujoco
+
+    model = mujoco.MjModel.from_xml_path(str(xml_path))
+    data = mujoco.MjData(model)
+    hold = StandingHold(model, data)
+    if poses is None:
+        poses = jump_poses(description, crouch_drop_m, extend_rise_m, splay_m)
+    stand, crouch, extend = poses["stand"], poses["crouch"], poses["extend"]
+    stand_q = leg_joint_targets(model, stand, stand)
+    crouch_q = leg_joint_targets(model, crouch, stand)
+    extend_q = leg_joint_targets(model, extend, stand)
+    feet = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{leg}_foot_contact") for leg in LEG_ORDER]
+    ground = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "ground")
+    foot_radius = float(model.geom_size[feet[0]][0])
+    names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, index) for index in range(model.nu)]
+    peak = np.zeros(model.nu)
+    stray: set[str] = set()
+
+    def feet_on_ground() -> int:
+        touching = set()
+        for index in range(data.ncon):
+            contact = data.contact[index]
+            if ground in (contact.geom1, contact.geom2):
+                other = int(contact.geom2 if contact.geom1 == ground else contact.geom1)
+                if other in feet:
+                    touching.add(other)
+                else:
+                    stray.add(mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, other) or "")
+        return len(touching)
+
+    def step(target: np.ndarray, kp: float) -> None:
+        hold.target_qpos = target
+        hold.apply(model, data, kp, DEFAULT_HOLD_KD_NM_S_PER_RAD, speed_limited)
+        mujoco.mj_step(model, data)
+        if not np.isfinite(data.qpos).all():
+            raise RuntimeError(f"jump diverged at t={data.time:.3f} s")
+        np.maximum(peak, np.abs(data.actuator_force), out=peak)
+        if on_step is not None:
+            on_step(model, data)
+
+    # Settle on the feet, then crouch slowly and wait for the body to come to rest.
+    root_body = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "robot_free_root")
+
+    def com_height() -> float:
+        return float(data.subtree_com[root_body][2])
+
+    while data.time < 0.5:
+        step(stand_q, DEFAULT_HOLD_KP_NM_PER_RAD)
+    standing_com = com_height()
+    start = data.time
+    while data.time - start < crouch_time_s:
+        blend = (data.time - start) / crouch_time_s
+        blend = blend * blend * (3.0 - 2.0 * blend)
+        step(stand_q + blend * (crouch_q - stand_q), DEFAULT_HOLD_KP_NM_PER_RAD)
+    start = data.time
+    while data.time - start < hold_time_s:
+        step(crouch_q, DEFAULT_HOLD_KP_NM_PER_RAD)
+
+    # Push until every foot has left the ground (or the push has plainly run out), then fly.
+    start = data.time
+    takeoff_speed = 0.0
+    took_off = False
+    apex = com_height()
+    takeoff_com = apex
+    previous_com = apex
+    push_start = data.time
+    push_time = 0.0
+    if synchronized:
+        _joint_ids, torque_per_ctrl = hold.transmissions
+        joint_speed_limit = 0.9 * model.actuator_user[:, 0] / torque_per_ctrl
+        push_time = float(np.max(np.abs(extend_q - crouch_q) / joint_speed_limit))
+    while data.time - start < 0.6 + push_time:
+        if synchronized:
+            progress = min((data.time - push_start) / push_time, 1.0)
+            step(crouch_q + progress * (extend_q - crouch_q), push_kp_nm_per_rad)
+        else:
+            step(extend_q, push_kp_nm_per_rad)
+        height = com_height()
+        apex = max(apex, height)
+        if feet_on_ground() == 0:
+            took_off = True
+            takeoff_com = height
+            takeoff_speed = (height - previous_com) / float(model.opt.timestep)
+            break
+        previous_com = height
+    clearance = 0.0
+    airborne = 0.0
+    descending = False
+    landed = not took_off
+    # The apex that counts is the one reached in the air. Once a foot is back on the ground the
+    # body can still rise by straightening its legs, and that is standing tall, not jumping.
+    apex = takeoff_com if took_off else apex
+    start = data.time
+    while data.time - start < flight_time_s:
+        # Legs stay extended on the way up; they go back to the stand pose for the landing.
+        step(stand_q if (descending and retract_for_landing) else extend_q, DEFAULT_HOLD_KP_NM_PER_RAD)
+        height = com_height()
+        in_air = feet_on_ground() == 0
+        landed = landed or not in_air
+        if not landed:
+            apex = max(apex, height)
+            airborne += float(model.opt.timestep)
+            # Gap between the lowest foot sphere and the ground plane.
+            lowest = min(float(data.geom_xpos[foot][2]) for foot in feet)
+            clearance = max(clearance, lowest - foot_radius - float(data.geom_xpos[ground][2]))
+        # Past the apex only once the body has clearly come down from it.
+        descending = descending or landed or height < apex - 0.002
+    return JumpResult(
+        crouch_drop_m=crouch_drop_m,
+        took_off=took_off,
+        standing_com_height_m=standing_com,
+        apex_com_rise_m=apex - standing_com,
+        flight_com_rise_m=(apex - takeoff_com) if took_off else 0.0,
+        max_foot_clearance_m=clearance if took_off else 0.0,
+        takeoff_speed_m_s=takeoff_speed,
+        airborne_time_s=airborne,
+        crouch_reach_error_m=max(solution.residual_m for solution in crouch.values()),
+        extend_reach_error_m=max(solution.residual_m for solution in extend.values()),
+        peak_torque_nm={name: float(value) for name, value in zip(names, peak)},
+        non_foot_ground_contacts=tuple(sorted(stray)),
+    )
+
+
+class JumpController:
+    """The standing jump as a control callback, for MuJoCo's interactive viewer.
+
+    Same phases as `simulate_jump`: stand, crouch, hold, push toward full extension until every
+    foot is off the ground, stay extended until the apex, then go back to the stand pose. After
+    `rest_time_s` on the ground it jumps again, so the motion can be watched repeatedly. It
+    reports each jump's height through `on_jump(rise_m, takeoff_speed_m_s)`.
+    """
+
+    def __init__(
+        self,
+        model: Any,
+        data: Any,
+        poses: Mapping[str, Mapping[str, ik.LegIKSolution]],
+        synchronized: bool = False,
+        crouch_time_s: float = 0.6,
+        hold_time_s: float = 0.3,
+        push_kp_nm_per_rad: float = 400.0,
+        rest_time_s: float = 1.5,
+        on_jump: Any = None,
+    ) -> None:
+        import mujoco
+
+        self.hold = StandingHold(model, data)
+        stand = poses["stand"]
+        self.stand_q = leg_joint_targets(model, stand, stand)
+        self.crouch_q = leg_joint_targets(model, poses["crouch"], stand)
+        self.extend_q = leg_joint_targets(model, poses["extend"], stand)
+        self.feet = {mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{leg}_foot_contact") for leg in LEG_ORDER}
+        self.ground = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "ground")
+        self.root_body = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "robot_free_root")
+        self.crouch_time_s = crouch_time_s
+        self.hold_time_s = hold_time_s
+        self.push_kp = push_kp_nm_per_rad
+        self.rest_time_s = rest_time_s
+        self.on_jump = on_jump
+        self.push_time_s = 0.0
+        if synchronized:
+            _joint_ids, torque_per_ctrl = self.hold.transmissions
+            joint_speed_limit = 0.9 * model.actuator_user[:, 0] / torque_per_ctrl
+            self.push_time_s = float(np.max(np.abs(self.extend_q - self.crouch_q) / joint_speed_limit))
+        self._restart(0.0)
+
+    def _restart(self, now: float) -> None:
+        self.phase = "stand"
+        self.phase_start = now
+        self.last_time = now
+        self.standing_com: float | None = None
+        self.apex = 0.0
+        self.previous_com = 0.0
+        self.previous_time = now
+        self.com_speed = 0.0
+        self.takeoff_speed = 0.0
+        self.descending = False
+
+    def _enter(self, phase: str, now: float) -> None:
+        self.phase, self.phase_start = phase, now
+
+    def _feet_on_ground(self, data: Any) -> int:
+        touching = set()
+        for index in range(data.ncon):
+            contact = data.contact[index]
+            if self.ground in (contact.geom1, contact.geom2):
+                other = int(contact.geom2 if contact.geom1 == self.ground else contact.geom1)
+                if other in self.feet:
+                    touching.add(other)
+        return len(touching)
+
+    def apply(self, model: Any, data: Any) -> None:
+        now = float(data.time)
+        if now < self.last_time:  # the viewer reset the simulation
+            self._restart(now)
+        self.last_time = now
+        elapsed = now - self.phase_start
+        com = float(data.subtree_com[self.root_body][2])
+        # The integrator calls this several times per step, so the speed comes from samples that
+        # are a full time step apart.
+        if now - self.previous_time >= 0.99 * float(model.opt.timestep):
+            self.com_speed = (com - self.previous_com) / (now - self.previous_time)
+            self.previous_com, self.previous_time = com, now
+        target, kp = self.stand_q, DEFAULT_HOLD_KP_NM_PER_RAD
+        if self.phase == "stand":
+            if elapsed >= (0.5 if self.standing_com is None else self.rest_time_s):
+                self.standing_com = com
+                self._enter("crouch", now)
+        elif self.phase == "crouch":
+            blend = min(elapsed / self.crouch_time_s, 1.0)
+            blend = blend * blend * (3.0 - 2.0 * blend)
+            target = self.stand_q + blend * (self.crouch_q - self.stand_q)
+            if elapsed >= self.crouch_time_s:
+                self._enter("hold", now)
+        elif self.phase == "hold":
+            target = self.crouch_q
+            if elapsed >= self.hold_time_s:
+                self._enter("push", now)
+        elif self.phase == "push":
+            kp = self.push_kp
+            if self.push_time_s > 0.0:
+                target = self.crouch_q + min(elapsed / self.push_time_s, 1.0) * (self.extend_q - self.crouch_q)
+            else:
+                target = self.extend_q
+            airborne = elapsed > 0.0 and self._feet_on_ground(data) == 0
+            if airborne or elapsed >= 0.6 + self.push_time_s:
+                self.took_off = airborne
+                self.apex = com
+                self.takeoff_speed = self.com_speed if airborne else 0.0
+                self.descending = not airborne
+                self._enter("flight", now)
+        elif self.phase == "flight":
+            landed = self._feet_on_ground(data) > 0
+            if not self.descending:
+                self.apex = max(self.apex, com)
+                if landed or com < self.apex - 0.002:
+                    self.descending = True
+                    if self.on_jump is not None and self.standing_com is not None:
+                        self.on_jump(self.apex - self.standing_com, self.takeoff_speed)
+            target = self.stand_q if self.descending else self.extend_q
+            if self.descending and landed and elapsed >= 0.3:
+                self._enter("stand", now)
+        self.hold.target_qpos = target
+        self.hold.apply(model, data, kp)
 
 
 def simulate_position_hold(

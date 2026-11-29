@@ -153,13 +153,22 @@ def leg_residual(
     angles_rad: np.ndarray,
     target_m: np.ndarray,
 ) -> np.ndarray:
-    """Tip position error (3) and weighted toe ground-angle error expressed as a length (1)."""
+    """Tip position error (3) and weighted toe direction error expressed as a length (2).
+
+    The toe should point forward and down at the stance angle. Both components of its direction
+    are compared, so a toe folded backward at the same ground angle does not count as right.
+    """
     chain = basic_motion.solve_leg_chain_from_angles(
         description, pose, leg_name, *(float(value) for value in angles_rad), requested_toe_endpoint=target_m)
-    wanted = math.sin(math.radians(description.viewer.stance_toe_angle_deg))
-    actual = math.sin(basic_motion.toe_ground_angle_rad(chain.toe_joint, chain.toe_endpoint))
-    toe_error = TOE_ANGLE_WEIGHT * description.viewer.links.distal_endpoint_m * (wanted - actual)
-    return np.append(target_m - chain.toe_endpoint, toe_error)
+    forward = pose.bases[leg_name][0]
+    toe = normalized(chain.toe_endpoint - chain.toe_joint)
+    stance = math.radians(description.viewer.stance_toe_angle_deg)
+    scale = TOE_ANGLE_WEIGHT * description.viewer.links.distal_endpoint_m
+    toe_error = scale * np.array([
+        math.cos(stance) - float(toe @ forward),
+        math.sin(stance) - float(toe @ basic_motion.WORLD_DOWN),
+    ])
+    return np.concatenate([target_m - chain.toe_endpoint, toe_error])
 
 
 def finite_difference_jacobian(
@@ -171,8 +180,8 @@ def finite_difference_jacobian(
     lower: np.ndarray,
     upper: np.ndarray,
 ) -> np.ndarray:
-    """d(residual)/d(angles), 4 x 4."""
-    jacobian = np.zeros((4, 4), dtype=float)
+    """d(residual)/d(angles), 5 x 4."""
+    jacobian = np.zeros((5, 4), dtype=float)
     epsilon = 1e-5
     for idx in range(4):
         plus = angles_rad.copy()
@@ -420,6 +429,30 @@ def crawl_step_targets(
     swing[2] += math.sin(math.pi * phase) * step_height_m
     targets[swing_leg] = swing
     return targets
+
+
+def body_height_pose(
+    description: DogDescription,
+    drop_m: float,
+    previous_angles: Mapping[str, Mapping[str, float]] | None = None,
+    splay_m: float = 0.0,
+) -> dict[str, LegIKSolution]:
+    """Leg solutions with the body `drop_m` lower (negative: higher) than it stands.
+
+    The feet stay where they stand, except that `splay_m` moves the front feet forward and the
+    rear feet backward by that much, so the legs lean and the hips have leverage on body height.
+
+    When the requested height is out of reach the solutions are the closest the joint limits
+    allow; `residual_m` says by how much each foot misses.
+    """
+    geometry = basic_motion.robot_geometry(description)
+    pose = basic_motion.make_body_pose(geometry, description.viewer.body_z_m, 0.0, 0.0)
+    return {
+        leg: solve_leg_ik(description, pose, leg,
+                          target + np.array([splay_m if leg.startswith("front") else -splay_m, 0.0, drop_m]),
+                          None if previous_angles is None else previous_angles.get(leg))
+        for leg, target in build_stand_targets(geometry).items()
+    }
 
 
 CRAWL_WALK_LEG_ORDER = ("rear_left", "front_left", "rear_right", "front_right")

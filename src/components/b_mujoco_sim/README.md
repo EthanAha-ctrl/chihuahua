@@ -35,6 +35,10 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
 - 绳驱：膝、趾、头爪共 9 个关节各有一根 fixed tendon（`<关节>_cable`），系数是关节滑轮半径；电机作用在绳上，
   gear 为 1 / 绕线轮半径。电机的控制量和 `actuator_force` 仍是舵机力矩，绳张力由 `mujoco_contact.cable_tensions_n` 给出。
   闭环绳双向传力，没有摩擦与伸长。位置保持仍是关节空间的 PD，再按传动比折算成舵机力矩。
+- 转速–力矩限制：每个电机带着它的空载转速（joint list 的 `max_speed_rad_s`），控制器按直流电机的线性特性限幅：
+  静止时是堵转力矩，到空载转速时降为零，超过空载转速时变成制动。没有这一条，起跳会被高估二十倍以上。
+- 原地起跳（`mujoco_contact.simulate_jump`）：先下蹲，再用很硬的关节 PD 把所有腿关节推向伸直，让每个执行器都顶在
+  转速–力矩线上，上升段腿保持伸直，过了最高点再回到站姿落地。跳高按质心相对站立时的升高计。
 - 膝关节的并联弹簧：参数（刚度、平衡角、offset、凹轮 a、b、phi0）作为
   `<custom><numeric name="knee_spring_front|rear">` 写进 MJCF。力矩是膝弯角的
   非线性函数（椭圆凹轮），MJCF 的被动元件表达不了，由 `KneeSpringField` 在每个
@@ -71,16 +75,24 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
 
 ## Entry Point
 
-回放用的命令都在这里。四条命令都会打开 MuJoCo 的原生窗口；走完之后机体停在最后一帧继续站着，关掉窗口即结束。
+回放用的命令都在这里，全部打开 MuJoCo 的原生窗口，关掉窗口即结束。
 
 | 想看什么 | 命令 |
 | --- | --- |
 | 站立（位置保持加膝部弹簧） | `uv run python -m src.components.b_mujoco_sim.view_mujoco` |
 | 静步，默认 2 个周期 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --walk` |
 | 对角小跑，4 个周期 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --walk --gait trot --cycles 4` |
+| 原地起跳，反复跳，终端里打印每次的跳高 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --jump` |
+| 深蹲 60 mm 再起跳 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --jump --crouch-mm 60` |
+| 蹬完全程再离地（各关节按最慢的那个同步） | `uv run python -m src.components.b_mujoco_sim.view_mujoco --jump --crouch-mm 60 --full-stroke` |
+| 假设膝、趾的绳传动 6 倍增速（不改机体描述） | `uv run python -m src.components.b_mujoco_sim.view_mujoco --jump --crouch-mm 40 --cable-speedup 6` |
 | 不加任何控制，滑块是原始力矩 | `uv run python -m src.components.b_mujoco_sim.view_mujoco --no-hold` |
 
-`--cycles N` 改周期数，两种走法都适用。步长 30 mm、抬脚 20 mm、小跑的摆动 0.15 s 与四足着地 0.05 s 写在 `view_mujoco.py` 顶部的常量里。执行器的蓝色包络在 geom group 2，窗口里按 `2` 开关。
+走路的两条走完之后机体停在最后一帧继续站着。起跳的几条会先花几秒钟解下蹲与伸展姿态，然后开窗口；落地后歇 1.5 s 再跳，一直重复。
+在任何一条 `--jump` 命令后面加 `--record`，就不开窗口：只仿真一次，打印完整数据，并录成 `artifacts/mujoco/mujoco_viewer/jump.gif`。
+
+`--cycles N` 改周期数，两种走法都适用；`--crouch-mm N` 改起跳前的下蹲深度（默认 20）；`--cable-speedup N` 是"假如"开关，只在这一次运行里把膝和趾的绕线轮放大到关节滑轮的 N 倍。
+步长 30 mm、抬脚 20 mm、小跑的摆动 0.15 s 与四足着地 0.05 s 写在 `view_mujoco.py` 顶部的常量里。执行器的蓝色包络在 geom group 2，窗口里按 `2` 开关；窗口里按空格暂停，按退格键复位。
 
 Open the default MuJoCo stand model directly in MuJoCo's native GUI:
 

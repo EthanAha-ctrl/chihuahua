@@ -182,6 +182,40 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         self.assertLess(result.initial_root_height_m - result.min_root_height_m, 0.020)
         self.assertLess(result.max_tilt_deg, 6.0)
 
+    def test_standing_jump_leaves_the_ground_and_is_limited_by_actuator_speed(self):
+        case = view_mujoco.build_default_case()
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        jump = mujoco_contact.simulate_jump(case.mjcf_path, description, view_mujoco.JUMP_CROUCH_DROP_M)
+        self.assertTrue(jump.took_off)
+        self.assertEqual(jump.non_foot_ground_contacts, ())
+        self.assertGreater(jump.airborne_time_s, 0.05)
+        # A few centimetres: a small fraction of the body height.
+        self.assertGreater(jump.apex_com_rise_m, 0.005)
+        self.assertLess(jump.apex_com_rise_m, 0.25 * description.viewer.body_z_m)
+        self.assertLess(jump.crouch_reach_error_m, 1e-3)
+
+        # The torque is there; speed is what holds it down. Without the torque-speed limit the
+        # same push throws the body several times higher.
+        unlimited = mujoco_contact.simulate_jump(
+            case.mjcf_path, description, view_mujoco.JUMP_CROUCH_DROP_M, speed_limited=False)
+        self.assertGreater(unlimited.apex_com_rise_m, 5.0 * jump.apex_com_rise_m)
+
+    def test_actuator_torque_falls_linearly_to_zero_at_the_no_load_speed(self):
+        case = view_mujoco.build_default_case()
+        model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
+        data = mujoco.MjData(model)
+        knee = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, "front_left_knee_bend_motor")
+        joint_ids, torque_per_ctrl = mujoco_contact.actuator_transmissions(model)
+        dof = int(model.jnt_dofadr[int(joint_ids[knee])])
+        stall = float(model.actuator_ctrlrange[knee, 1])
+        no_load = float(model.actuator_user[knee, 0])
+        self.assertAlmostEqual(no_load, 4.71, places=6)
+        for fraction, expected in ((0.0, stall), (0.5, 0.5 * stall), (1.0, 0.0), (1.5, -0.5 * stall)):
+            data.qvel[:] = 0.0
+            data.qvel[dof] = fraction * no_load / float(torque_per_ctrl[knee])
+            _lower, upper = mujoco_contact.actuator_torque_bounds(model, data)
+            self.assertAlmostEqual(float(upper[knee]), expected, places=9)
+
     def test_cable_driven_joints_go_through_tendons_with_the_described_radii(self):
         case = view_mujoco.build_default_case()
         model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
