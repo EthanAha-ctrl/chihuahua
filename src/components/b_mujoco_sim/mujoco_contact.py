@@ -25,7 +25,7 @@ from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, Do
 from src.components.z_common.endpoint_geometry import LEG_ORDER
 from src.components.z_common import mass_model as basic_motion
 from src.components.z_common.knee_spring import FIELDS as KNEE_SPRING_FIELDS, KneeSpring, knee_bend_rad
-from src.components.c_fem import rod_model as rods
+from src.components.z_common import rod_graph as rods
 from src.components.a_basic_motion import ik_control as ik
 DEFAULT_OUT_DIR = Path("artifacts/mujoco/mujoco_contact")
 GRAVITY_M_S2 = 9.80665
@@ -1302,7 +1302,33 @@ def mujoco_xml_tree(
         values = description.build.knee_springs[side]
         ET.SubElement(custom, "numeric", name=f"knee_spring_{side}",
                       data=" ".join(xml_float(float(values[name])) for name in KNEE_SPRING_FIELDS))
+    add_colocated_joint_contact_excludes(root, world)
     return ET.ElementTree(root)
+
+
+def add_colocated_joint_contact_excludes(root: ET.Element, world: ET.Element) -> None:
+    """Exclude contacts between a body and its grandparent when two joints share one point.
+
+    MuJoCo already ignores parent-child contacts. Where a body sits at its parent's origin
+    (hip abduction + hip pitch, neck yaw + neck pitch), its link starts inside the
+    grandparent's geometry, which would otherwise produce large spurious contact forces.
+    """
+    pairs: list[tuple[str, str]] = []
+
+    def visit(body: ET.Element, parent: ET.Element | None, grandparent: ET.Element | None) -> None:
+        offset = [float(value) for value in body.get("pos", "0 0 0").split()]
+        if parent is not None and grandparent is not None and not any(offset):
+            pairs.append((grandparent.get("name", ""), body.get("name", "")))
+        for child in body.findall("body"):
+            visit(child, body, parent)
+
+    for body in world.findall("body"):
+        visit(body, None, None)
+    if not pairs:
+        return
+    contact = ET.SubElement(root, "contact")
+    for body1, body2 in pairs:
+        ET.SubElement(contact, "exclude", body1=body1, body2=body2)
 
 
 def write_mujoco_xml(
@@ -1452,11 +1478,13 @@ def write_mujoco_contact_csv(
         row_count = 0
         max_contacts = 0
         force = np.zeros(6, dtype=float)
+        hold = StandingHold(model, data)
 
         with output_csv.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=fields)
             writer.writeheader()
             for step_idx in range(steps):
+                hold.apply(model, data)
                 mujoco.mj_step(model, data)
                 max_contacts = max(max_contacts, int(data.ncon))
                 for contact_idx in range(data.ncon):
@@ -1588,6 +1616,29 @@ def position_hold_torques(
     return np.clip(torques, model.actuator_forcerange[:, 0], model.actuator_forcerange[:, 1])
 
 
+class StandingHold:
+    """Holds the exported pose: PD torques on every actuator plus the parallel knee springs."""
+
+    def __init__(self, model: Any, data: Any, knee_springs: bool = True) -> None:
+        import mujoco
+
+        mujoco.mj_forward(model, data)
+        qpos_adr, _dof_adr = actuated_joint_addresses(model)
+        self.target_qpos = data.qpos[qpos_adr].copy()
+        self.springs = KneeSpringField(model) if knee_springs else None
+
+    def apply(
+        self,
+        model: Any,
+        data: Any,
+        kp_nm_per_rad: float = DEFAULT_HOLD_KP_NM_PER_RAD,
+        kd_nm_s_per_rad: float = DEFAULT_HOLD_KD_NM_S_PER_RAD,
+    ) -> None:
+        data.ctrl[:] = position_hold_torques(model, data, self.target_qpos, kp_nm_per_rad, kd_nm_s_per_rad)
+        if self.springs is not None:
+            self.springs.apply(data)
+
+
 def simulate_position_hold(
     xml_path: Path,
     duration_s: float,
@@ -1604,19 +1655,15 @@ def simulate_position_hold(
 
     model = mujoco.MjModel.from_xml_path(str(xml_path))
     data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    qpos_adr, _dof_adr = actuated_joint_addresses(model)
-    target = data.qpos[qpos_adr].copy()
+    hold = StandingHold(model, data, knee_springs)
+    springs = hold.springs
     root_z0 = float(data.qpos[2])
-    springs = KneeSpringField(model) if knee_springs else None
     names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, index) for index in range(model.nu)]
     squared = np.zeros(model.nu)
     peak = np.zeros(model.nu)
     samples = 0
     while data.time < duration_s:
-        data.ctrl[:] = position_hold_torques(model, data, target, kp_nm_per_rad, kd_nm_s_per_rad)
-        if springs is not None:
-            springs.apply(data)
+        hold.apply(model, data, kp_nm_per_rad, kd_nm_s_per_rad)
         mujoco.mj_step(model, data)
         if not np.isfinite(data.qpos).all():
             raise RuntimeError(f"position hold diverged at t={data.time:.3f} s")
@@ -1643,7 +1690,7 @@ def simulate_position_hold(
     return PositionHoldResult(
         duration_s=float(data.time),
         root_height_change_m=float(data.qpos[2]) - root_z0,
-        max_joint_error_rad=float(np.abs(target - data.qpos[qpos_adr]).max()),
+        max_joint_error_rad=float(np.abs(hold.target_qpos - data.qpos[actuated_joint_addresses(model)[0]]).max()),
         ground_contact_geoms=tuple(sorted(ground_geoms)),
         ground_normal_force_n=normal_force,
         weight_n=weight,
@@ -1676,10 +1723,12 @@ def run_mujoco_smoke(
         output_csv.parent.mkdir(parents=True, exist_ok=True)
         max_contacts = 0
         min_root_z: float | None = None
+        hold = StandingHold(model, data)
         with output_csv.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=["step", "time_s", "root_z_m", "contact_count"])
             writer.writeheader()
             for step_idx in range(steps):
+                hold.apply(model, data)
                 mujoco.mj_step(model, data)
                 root_z = float(data.qpos[2]) if data.qpos.size >= 3 else 0.0
                 min_root_z = root_z if min_root_z is None else min(min_root_z, root_z)

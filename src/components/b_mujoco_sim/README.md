@@ -17,7 +17,7 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
 当前 MuJoCo 覆盖：
 
 - 从 IK control trajectory frame 生成 rough MuJoCo XML。
-- 从 FEM rod graph 生成 whole-body capsule geometry。
+- 从 `z_common/rod_graph.py` 的 rod graph 生成 whole-body capsule geometry。b 不引用 c；c 的 FEM 用的是同一张 rod graph。
 - 默认 MuJoCo GUI 入口导出 21 个 actuator：waist yaw/pitch、四条腿的
   articulated chains，以及真实挂在前躯干上的 neck/head chain。每个默认
   control slider 都连接到可见 articulated geometry。
@@ -43,10 +43,12 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
   `MassModel.elements` 分配到 live articulated bodies 上，而不是把总质量
   lump 到 root body。
 - 用 COM 投影和支撑脚端位置求 quasi-static normal reaction proxy。
-- `contact_loadcases.csv` 来自 MuJoCo `mj_contactForce` contact samples；
-  准静态 proxy 另存为 `quasi_static_contact_proxy.csv`。
+- `contact_loadcases.csv` 来自 MuJoCo `mj_contactForce` contact samples，采样时带关节位置保持与膝部弹簧，
+  机体是站着的；准静态 proxy 另存为 `quasi_static_contact_proxy.csv`。
+- 两个关节共点处（髋外展与髋俯仰、颈偏航与颈俯仰）的连杆与祖父刚体之间不计接触，
+  否则连杆起点嵌在机体几何里，会产生几百牛的虚假接触力。
 - 输出 FEM feedback load-case CSV。
-- 可选尝试 Python `mujoco` smoke simulation。
+- 可选尝试 Python `mujoco` smoke simulation，同样带位置保持与弹簧。
 
 当前 MuJoCo 不覆盖：
 
@@ -141,7 +143,7 @@ MuJoCo reuses:
 
 - `vendor/reference/urdf/chihuahua/lists.md` for geometry and joint limits.
 - `mass_model.py` for mass, COM and inertia.
-- `rod_model.py` for whole-body rod/capsule topology.
+- `z_common/rod_graph.py` for whole-body rod/capsule topology.
 - `ik_control.py` for trajectory frames and support-leg state.
 
 The loop is:

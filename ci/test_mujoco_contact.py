@@ -120,6 +120,29 @@ class MujocoMujocoContactTest(unittest.TestCase):
             self.assertTrue(any("ground" in {row["geom1"], row["geom2"]} for row in rows))
             self.assertTrue(case.contact_csv_result.completed)
 
+    def test_contact_loadcases_are_sampled_while_standing_under_hold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = self.build_case(Path(tmp), frame_count=1)
+            held_csv = Path(tmp) / "held.csv"
+            result = mujoco.write_mujoco_contact_csv(case.xml_path, held_csv, 1.0)
+            self.assertTrue(result.completed, result.error)
+            with held_csv.open(newline="", encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+
+            # Only the four feet touch the ground; no link-on-link contact.
+            for row in rows:
+                self.assertEqual(row["geom1"], "ground", row)
+                self.assertTrue(row["geom2"].endswith("_foot_contact"), row)
+            last_step = max(int(row["step"]) for row in rows)
+            settled = [row for row in rows if int(row["step"]) == last_step]
+            self.assertEqual(len(settled), 4)
+            description, catalog = self.load_inputs()
+            model = mass_model.build_mass_model(
+                "neutral_pose", description, catalog, mass_model.BasicMotionAssumptions(), 0.0, 0.0)
+            weight_n = model.total_mass_kg * mujoco.GRAVITY_M_S2
+            total_normal_n = sum(float(row["normal_force_n"]) for row in settled)
+            self.assertAlmostEqual(total_normal_n, weight_n, delta=0.02 * weight_n)
+
     def test_stand_contact_proxy_balances_weight_and_com_moment(self):
         with tempfile.TemporaryDirectory() as tmp:
             case = self.build_case(Path(tmp), frame_count=1)
