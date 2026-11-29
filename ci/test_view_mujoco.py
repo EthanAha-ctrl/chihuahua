@@ -6,6 +6,7 @@ import numpy as np
 import yaml
 
 from src.components.b_mujoco_sim import view_mujoco
+from src.components.z_common import mass_model
 class ViewMujocoLauncherTest(unittest.TestCase):
     FOOT_CONTACT_NAMES = {
         "front_left_foot_contact",
@@ -147,12 +148,24 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         self.assertLess(body_masses["robot_free_root"], expected_mass * 0.25)
         self.assertGreater(body_masses["waist_yaw_body"], 0.30)
         self.assertGreater(body_masses["waist_pitch_body"], 0.30)
-        self.assertGreater(body_masses["front_left_hip_ab_body"], 0.10)
-        self.assertGreater(body_masses["front_left_hip_pitch_body"], 0.11)
-        self.assertGreater(body_masses["front_left_knee_body"], 0.10)
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        catalog = mass_model.load_catalog(
+            mass_model.DEFAULT_MATERIALS_PATH,
+            mass_model.DEFAULT_ACTUATORS_PATH,
+            mass_model.DEFAULT_BATTERIES_PATH,
+            **description.catalog_selection(),
+        )
+
+        def actuator_mass(joint_type):
+            return catalog.actuators[catalog.actuator_assignments[joint_type]].mass_kg
+
+        # Each actuator-bearing body carries at least its assigned actuator.
+        self.assertGreaterEqual(body_masses["front_left_hip_ab_body"], actuator_mass("hip_ab") - 1e-9)
+        self.assertGreaterEqual(body_masses["front_left_hip_pitch_body"], actuator_mass("hip_pitch") - 1e-9)
+        self.assertGreaterEqual(body_masses["front_left_knee_body"], actuator_mass("knee_bend") - 1e-9)
         self.assertGreater(body_masses["front_left_toe_body"], 0.03)
-        self.assertGreater(body_masses["rear_right_hip_ab_body"], 0.10)
-        self.assertGreater(body_masses["rear_right_hip_pitch_body"], 0.11)
+        self.assertGreaterEqual(body_masses["rear_right_hip_ab_body"], actuator_mass("hip_ab") - 1e-9)
+        self.assertGreaterEqual(body_masses["rear_right_hip_pitch_body"], actuator_mass("hip_pitch") - 1e-9)
         self.assertGreater(body_masses["neck_pitch_body"], 0.02)
         self.assertGreater(body_masses["head_upper_jaw_body"], 0.003)
         self.assertGreater(body_masses["head_lower_jaw_body"], 0.003)
