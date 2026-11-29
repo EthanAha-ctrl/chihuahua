@@ -24,12 +24,17 @@ import yaml
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, DogDescription, load_dog_description
 from src.components.z_common.endpoint_geometry import LEG_ORDER
 from src.components.z_common import mass_model as basic_motion
+from src.components.z_common.knee_spring import FIELDS as KNEE_SPRING_FIELDS, KneeSpring, knee_bend_rad
 from src.components.c_fem import rod_model as rods
 from src.components.a_basic_motion import ik_control as ik
 DEFAULT_OUT_DIR = Path("artifacts/mujoco/mujoco_contact")
 GRAVITY_M_S2 = 9.80665
 DEFAULT_FOOT_FRICTION = 0.90
 DEFAULT_FOOT_RADIUS_M = 0.012
+# Joint position hold: torque = kp * (target - q) - kd * qdot, clipped to each actuator's force range.
+# Chosen by sweep on the default stand model: stiffer gains (kp >= 40) chatter against the torque limits.
+DEFAULT_HOLD_KP_NM_PER_RAD = 25.0
+DEFAULT_HOLD_KD_NM_S_PER_RAD = 0.4
 STATIC_RESIDUAL_FRACTION = 0.01
 
 
@@ -83,6 +88,20 @@ class MujocoSmokeResult:
     max_contacts: int = 0
     min_root_z_m: float | None = None
     error: str = ""
+
+
+@dataclass(frozen=True)
+class PositionHoldResult:
+    duration_s: float
+    root_height_change_m: float
+    max_joint_error_rad: float
+    ground_contact_geoms: tuple[str, ...]
+    ground_normal_force_n: float
+    weight_n: float
+    rms_torque_nm: dict[str, float]
+    peak_torque_nm: dict[str, float]
+    knee_bend_rad: dict[str, float]
+    knee_spring_torque_nm: dict[str, float]
 
 
 @dataclass(frozen=True)
@@ -278,7 +297,7 @@ def build_joint_specs(
     ]
     for leg_name in LEG_ORDER:
         chain = model.legs[leg_name]
-        forward, outward, _down = model.pose.bases[leg_name]
+        hip_ab_axis, pitch_axis = basic_motion.leg_joint_axes(model.pose, leg_name)
         angles = frame.ik_solutions[leg_name].angles_rad
         specs.extend(
             [
@@ -288,7 +307,7 @@ def build_joint_specs(
                     f"{leg_name}_hip_ab",
                     "hip_ab",
                     chain.hip,
-                    forward,
+                    hip_ab_axis,
                     math.degrees(angles["hip_ab"]),
                 ),
                 make_joint_spec(
@@ -297,7 +316,7 @@ def build_joint_specs(
                     f"{leg_name}_hip_pitch",
                     "hip_pitch",
                     chain.hip,
-                    outward,
+                    pitch_axis,
                     math.degrees(angles["hip_pitch"]),
                 ),
                 make_joint_spec(
@@ -306,7 +325,7 @@ def build_joint_specs(
                     f"{leg_name}_knee_bend",
                     "knee_bend",
                     chain.knee,
-                    outward,
+                    pitch_axis,
                     math.degrees(angles["knee_bend"]),
                 ),
                 make_joint_spec(
@@ -315,7 +334,7 @@ def build_joint_specs(
                     f"{leg_name}_toe_bend",
                     "toe_bend",
                     chain.toe_joint,
-                    outward,
+                    pitch_axis,
                     math.degrees(angles["toe_bend"]),
                 ),
             ]
@@ -549,8 +568,11 @@ def mass_element_inertial_values(
     for element in elements:
         r = element.com_m - origin - local_com
         inertia += element.mass_kg * (float(np.dot(r, r)) * np.eye(3) - np.outer(r, r))
+    # Point masses in one plane give Iyy == Ixx + Izz exactly, and one on a line gives a zero
+    # axis; rounding in the XML then violates MuJoCo's A + B >= C check. Each element has
+    # finite extent, so a 1 mm radius of gyration is added on every axis.
     floor = max(total_mass * 1.0e-6, 1.0e-9)
-    return local_com, float(total_mass), np.maximum(np.diag(inertia), floor)
+    return local_com, float(total_mass), np.diag(inertia) + floor
 
 
 def add_mass_element_inertial(
@@ -728,15 +750,16 @@ def leg_chain_body_specs(
 
     for leg in leg_names:
         chain = model.legs[leg]
-        forward, outward, _down = model.pose.bases[leg]
         upper_vec = chain.knee - chain.hip
         lower_vec = chain.toe_joint - chain.knee
         toe_vec = chain.toe_endpoint - chain.toe_joint
 
-        hip_ab_hinge = hinge_export_from_joint(specs_by_name[f"{leg}_hip_ab"], axis=forward)
-        hip_pitch_hinge = hinge_export_from_joint(specs_by_name[f"{leg}_hip_pitch"], axis=outward)
-        knee_hinge = hinge_export_from_joint(specs_by_name[f"{leg}_knee_bend"], axis=outward)
-        toe_hinge = hinge_export_from_joint(specs_by_name[f"{leg}_toe_bend"], axis=outward)
+        # Joint axes come from the same definition the leg kinematics use, so a positive MuJoCo
+        # joint angle means the same thing as a positive joint command.
+        hip_ab_hinge = hinge_export_from_joint(specs_by_name[f"{leg}_hip_ab"])
+        hip_pitch_hinge = hinge_export_from_joint(specs_by_name[f"{leg}_hip_pitch"])
+        knee_hinge = hinge_export_from_joint(specs_by_name[f"{leg}_knee_bend"])
+        toe_hinge = hinge_export_from_joint(specs_by_name[f"{leg}_toe_bend"])
 
         hip_ab_geoms: tuple[MujocoGeomSpec, ...] = ()
         if show_auxiliary_geoms:
@@ -1272,7 +1295,13 @@ def mujoco_xml_tree(
         )
 
     ET.SubElement(root, "sensor")
-    _ = description
+    # Parallel knee springs: parameters travel with the model; the torque itself is a nonlinear
+    # function of knee bend (elliptical cam) and is applied by KneeSpringField during simulation.
+    custom = ET.SubElement(root, "custom")
+    for side in ("front", "rear"):
+        values = description.build.knee_springs[side]
+        ET.SubElement(custom, "numeric", name=f"knee_spring_{side}",
+                      data=" ".join(xml_float(float(values[name])) for name in KNEE_SPRING_FIELDS))
     return ET.ElementTree(root)
 
 
@@ -1482,6 +1511,147 @@ def write_mujoco_contact_csv(
             completed=False,
             error=f"{type(exc).__name__}: {exc}",
         )
+
+
+class KneeSpringField:
+    """Applies the parallel knee springs stored in the model's custom numerics.
+
+    The knee bend angle is measured from the hip, knee and toe-joint body origins, so it does
+    not depend on the joint's zero offset. The spring extends the knee: its generalized force on
+    the knee joint is -torque * d(bend)/dq.
+    """
+
+    def __init__(self, model: Any) -> None:
+        import mujoco
+
+        self.legs: list[tuple[str, KneeSpring, int, int, int, int, float]] = []
+        scratch = mujoco.MjData(model)
+        mujoco.mj_forward(model, scratch)
+        for leg in LEG_ORDER:
+            side = "front" if leg.startswith("front") else "rear"
+            numeric_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_NUMERIC, f"knee_spring_{side}")
+            joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"{leg}_knee_bend")
+            bodies = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"{leg}_{part}_body")
+                      for part in ("hip_pitch", "knee", "toe")]
+            if numeric_id < 0 or joint_id < 0 or min(bodies) < 0:
+                raise ValueError(f"model has no knee spring data or knee chain for {leg}")
+            start = model.numeric_adr[numeric_id]
+            spring = KneeSpring(*(float(v) for v in model.numeric_data[start:start + len(KNEE_SPRING_FIELDS)]))
+            qpos_adr = int(model.jnt_qposadr[joint_id])
+            before = self._bend(scratch, bodies)
+            scratch.qpos[qpos_adr] += 1e-4
+            mujoco.mj_kinematics(model, scratch)
+            slope = (self._bend(scratch, bodies) - before) / 1e-4
+            scratch.qpos[qpos_adr] -= 1e-4
+            # The three body origins need not lie exactly in the plane normal to the joint axis,
+            # so the slope is close to, but not exactly, +/-1. It is the virtual-work factor below.
+            if abs(abs(slope) - 1.0) > 0.1:
+                raise ValueError(f"{leg}: knee joint does not drive the knee bend (d bend / dq = {slope:.4f})")
+            self.legs.append((leg, spring, int(model.jnt_dofadr[joint_id]), *bodies, float(slope)))
+
+    @staticmethod
+    def _bend(data: Any, bodies: Iterable[int]) -> float:
+        hip, knee, toe = (data.xpos[body] for body in bodies)
+        return knee_bend_rad(hip, knee, toe)
+
+    def state(self, data: Any) -> dict[str, tuple[float, float]]:
+        """Per leg: (knee bend in rad, spring torque in N·m)."""
+        result = {}
+        for leg, spring, _dof, hip, knee, toe, _slope in self.legs:
+            bend = self._bend(data, (hip, knee, toe))
+            result[leg] = (bend, spring.torque_nm(bend))
+        return result
+
+    def apply(self, data: Any) -> None:
+        """Write the spring torques into qfrc_applied for the knee joints."""
+        for leg, spring, dof, hip, knee, toe, slope in self.legs:
+            bend = self._bend(data, (hip, knee, toe))
+            data.qfrc_applied[dof] = -slope * spring.torque_nm(bend)
+
+
+def actuated_joint_addresses(model: Any) -> tuple[np.ndarray, np.ndarray]:
+    """qpos and dof addresses of the joint driven by each actuator, in actuator order."""
+    joint_ids = model.actuator_trnid[:, 0]
+    return model.jnt_qposadr[joint_ids], model.jnt_dofadr[joint_ids]
+
+
+def position_hold_torques(
+    model: Any,
+    data: Any,
+    target_qpos: np.ndarray,
+    kp_nm_per_rad: float = DEFAULT_HOLD_KP_NM_PER_RAD,
+    kd_nm_s_per_rad: float = DEFAULT_HOLD_KD_NM_S_PER_RAD,
+) -> np.ndarray:
+    """PD torques that hold each actuated joint at `target_qpos`, clipped to the actuator force range."""
+    qpos_adr, dof_adr = actuated_joint_addresses(model)
+    torques = kp_nm_per_rad * (target_qpos - data.qpos[qpos_adr]) - kd_nm_s_per_rad * data.qvel[dof_adr]
+    return np.clip(torques, model.actuator_forcerange[:, 0], model.actuator_forcerange[:, 1])
+
+
+def simulate_position_hold(
+    xml_path: Path,
+    duration_s: float,
+    kp_nm_per_rad: float = DEFAULT_HOLD_KP_NM_PER_RAD,
+    kd_nm_s_per_rad: float = DEFAULT_HOLD_KD_NM_S_PER_RAD,
+    knee_springs: bool = True,
+) -> PositionHoldResult:
+    """Hold the exported pose under gravity and report how well the body stands.
+
+    Torque statistics cover the second half of the run, after the body has settled. With
+    `knee_springs`, the parallel knee springs stored in the model act on the knee joints.
+    """
+    import mujoco
+
+    model = mujoco.MjModel.from_xml_path(str(xml_path))
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    qpos_adr, _dof_adr = actuated_joint_addresses(model)
+    target = data.qpos[qpos_adr].copy()
+    root_z0 = float(data.qpos[2])
+    springs = KneeSpringField(model) if knee_springs else None
+    names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, index) for index in range(model.nu)]
+    squared = np.zeros(model.nu)
+    peak = np.zeros(model.nu)
+    samples = 0
+    while data.time < duration_s:
+        data.ctrl[:] = position_hold_torques(model, data, target, kp_nm_per_rad, kd_nm_s_per_rad)
+        if springs is not None:
+            springs.apply(data)
+        mujoco.mj_step(model, data)
+        if not np.isfinite(data.qpos).all():
+            raise RuntimeError(f"position hold diverged at t={data.time:.3f} s")
+        if data.time >= duration_s / 2.0:
+            squared += data.actuator_force ** 2
+            peak = np.maximum(peak, np.abs(data.actuator_force))
+            samples += 1
+    if samples == 0:
+        raise ValueError("duration_s is too short to collect torque statistics")
+
+    ground_geoms: set[str] = set()
+    normal_force = 0.0
+    wrench = np.zeros(6)
+    for index in range(data.ncon):
+        contact = data.contact[index]
+        pair = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom) or "" for geom in (contact.geom1, contact.geom2)]
+        if "ground" not in pair:
+            continue
+        mujoco.mj_contactForce(model, data, index, wrench)
+        normal_force += float(wrench[0])
+        ground_geoms.add(pair[1] if pair[0] == "ground" else pair[0])
+    weight = float(model.body_mass.sum()) * float(np.linalg.norm(model.opt.gravity))
+    knee_state = (springs or KneeSpringField(model)).state(data)
+    return PositionHoldResult(
+        duration_s=float(data.time),
+        root_height_change_m=float(data.qpos[2]) - root_z0,
+        max_joint_error_rad=float(np.abs(target - data.qpos[qpos_adr]).max()),
+        ground_contact_geoms=tuple(sorted(ground_geoms)),
+        ground_normal_force_n=normal_force,
+        weight_n=weight,
+        rms_torque_nm={name: float(value) for name, value in zip(names, np.sqrt(squared / samples))},
+        peak_torque_nm={name: float(value) for name, value in zip(names, peak)},
+        knee_bend_rad={leg: bend for leg, (bend, _torque) in knee_state.items()},
+        knee_spring_torque_nm={leg: (torque if springs is not None else 0.0) for leg, (_bend, torque) in knee_state.items()},
+    )
 
 
 def run_mujoco_smoke(

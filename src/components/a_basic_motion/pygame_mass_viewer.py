@@ -656,16 +656,24 @@ def solve_head_reach_commands(
     planar = math.hypot(forward_component, left_component)
     pitch_deg = math.degrees(math.atan2(up_component, planar))
 
-    yaw_deg = clamp_joint_degrees(yaw_deg, description.joint_ranges["neck_yaw"])
-    pitch_deg = clamp_joint_degrees(pitch_deg, description.joint_ranges["neck_pitch"])
-
+    # The neck link has a fixed slant `rest`; the jaws stay along the joint frame's forward
+    # axis. In that frame the grasp point is (neck*cos(rest) + jaw*cos(open), neck*sin(rest)).
     distance = float(np.linalg.norm(rel))
     jaw = max(claw.jaw_length_m, 1e-9)
-    desired_projection = clamp((distance - claw.neck_length_m) / jaw, -1.0, 1.0)
+    rest = math.radians(claw.neck_rest_pitch_deg)
+    neck_forward = claw.neck_length_m * math.cos(rest)
+    neck_up = claw.neck_length_m * math.sin(rest)
+    reach_forward = math.sqrt(max(distance * distance - neck_up * neck_up, 0.0))
+    desired_projection = clamp((reach_forward - neck_forward) / jaw, -1.0, 1.0)
     max_open = max(abs(description.joint_ranges["head_claw"].min_deg), abs(description.joint_ranges["head_claw"].max_deg))
     min_projection = math.cos(math.radians(max_open))
     open_rad = math.acos(clamp(desired_projection, min_projection, 1.0))
     claw_deg = clamp_joint_degrees(math.degrees(open_rad), description.joint_ranges["head_claw"])
+    grasp_elevation_deg = math.degrees(
+        math.atan2(neck_up, neck_forward + jaw * math.cos(math.radians(claw_deg)))
+    )
+    yaw_deg = clamp_joint_degrees(yaw_deg, description.joint_ranges["neck_yaw"])
+    pitch_deg = clamp_joint_degrees(pitch_deg - grasp_elevation_deg, description.joint_ranges["neck_pitch"])
 
     head = basic_motion.make_head_chain_from_angles(
         description,
@@ -857,7 +865,9 @@ def solve_best_reach_candidate(
     ]
     scores.append(score_head_claw_reach_candidate(description, pose, target_m))
     viewer.ik_effector_errors_m = {score.effector: score.error_m for score in scores}
-    best_score = min(scores, key=lambda score: score.error_m)
+    # Left and right legs are mirror images, so a target on the body's centre line scores the same
+    # for both. Compare to the micrometre so such ties resolve to the first effector in order.
+    best_score = min(scores, key=lambda score: round(score.error_m, 6))
     candidate = solve_reach_candidate_commands(viewer, description, pose, target_m, best_score.effector)
     viewer.ik_effector_errors_m[candidate.effector] = candidate.error_m
     return candidate

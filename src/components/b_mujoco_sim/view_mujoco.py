@@ -1,12 +1,14 @@
 #!/usr/bin/env -S uv run python
 """One-click MuJoCo viewer launcher.
 
-Run `python -m src.components.b_mujoco_sim.view_mujoco` with no arguments. It refreshes the default MuJoCo stand model
-and opens MuJoCo's native GUI.
+Run `python -m src.components.b_mujoco_sim.view_mujoco`. It refreshes the default MuJoCo stand model and opens
+MuJoCo's native GUI with every joint held at the exported pose, so the body stands under gravity.
+Pass `--no-hold` for the raw torque-slider model.
 """
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, load_dog_description
@@ -45,16 +47,40 @@ def build_default_case() -> mujoco.MujocoCase:
     )
 
 
-def launch_viewer(mjcf_path: Path) -> None:
-    import mujoco.viewer
+def launch_viewer(mjcf_path: Path, hold: bool = True) -> None:
+    """Open MuJoCo's GUI. With `hold`, every joint is held at the exported pose so the body stands."""
+    import mujoco as mj
+    import mujoco.viewer as mj_viewer
 
-    mujoco.viewer.launch_from_path(str(mjcf_path))
+    if not hold:
+        mj_viewer.launch_from_path(str(mjcf_path))
+        return
+    model = mj.MjModel.from_xml_path(str(mjcf_path))
+    data = mj.MjData(model)
+    mj.mj_forward(model, data)
+    qpos_adr, _dof_adr = mujoco.actuated_joint_addresses(model)
+    target = data.qpos[qpos_adr].copy()
+    springs = mujoco.KneeSpringField(model)
+
+    def control(m, d) -> None:
+        d.ctrl[:] = mujoco.position_hold_torques(m, d, target)
+        springs.apply(d)
+
+    mj.set_mjcb_control(control)
+    try:
+        mj_viewer.launch(model, data)
+    finally:
+        mj.set_mjcb_control(None)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--no-hold", action="store_true",
+                        help="Open the model without the joint position hold; the control sliders are then raw torques.")
+    args = parser.parse_args(argv)
     case = build_default_case()
     print(f"Opening MuJoCo viewer: {case.mjcf_path}")
-    launch_viewer(case.mjcf_path)
+    launch_viewer(case.mjcf_path, hold=not args.no_hold)
     return 0
 
 

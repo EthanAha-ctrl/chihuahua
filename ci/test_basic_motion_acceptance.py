@@ -1,3 +1,4 @@
+import math
 import csv
 import subprocess
 import tempfile
@@ -168,6 +169,52 @@ class BasicMotionAcceptanceTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             mass_model.mount_frame_value({"mount_frame": "world"}, "bad_payload")
+
+    def test_knees_are_mirrored_left_right_and_bend_front_back_rear_forward(self):
+        description = mass_model.load_dog_description(REPO_ROOT / "vendor/reference/urdf/chihuahua/lists.md")
+        catalog = mass_model.load_catalog(
+            REPO_ROOT / "vendor/components/material/lists.md",
+            REPO_ROOT / "vendor/components/joint/lists.md",
+            REPO_ROOT / "vendor/components/battery/lists.md",
+            **description.catalog_selection(),
+        )
+        model = mass_model.build_mass_model(
+            "neutral_pose", description, catalog, mass_model.BasicMotionAssumptions(), 0.0, 0.0)
+        geometry = mass_model.robot_geometry(description)
+        pose = mass_model.make_body_pose(geometry, description.viewer.body_z_m, 0.0, 0.0)
+        bent = {
+            leg: mass_model.solve_leg_chain_from_angles(description, pose, leg, 0.0, 0.0, 0.7, 0.0)
+            for leg in model.legs
+        }
+        for label, chains in (("target solver", model.legs), ("angle solver", bent)):
+            for end, sign in (("front", -1.0), ("rear", 1.0)):
+                left, right = chains[f"{end}_left"], chains[f"{end}_right"]
+                # Mirror images: same fore-aft and height, opposite lateral position.
+                self.assertAlmostEqual(left.knee[0], right.knee[0], places=9, msg=label)
+                self.assertAlmostEqual(left.knee[1], -right.knee[1], places=9, msg=label)
+                self.assertAlmostEqual(left.knee[2], right.knee[2], places=9, msg=label)
+                for chain in (left, right):
+                    line_x = chain.hip[0] + (chain.toe_joint[0] - chain.hip[0]) * 0.5
+                    self.assertGreater(sign * (chain.knee[0] - line_x), 0.005, f"{label} {end}")
+
+    def test_stance_holds_the_toe_at_the_described_ground_angle(self):
+        description = mass_model.load_dog_description(REPO_ROOT / "vendor/reference/urdf/chihuahua/lists.md")
+        catalog = mass_model.load_catalog(
+            REPO_ROOT / "vendor/components/material/lists.md",
+            REPO_ROOT / "vendor/components/joint/lists.md",
+            REPO_ROOT / "vendor/components/battery/lists.md",
+            **description.catalog_selection(),
+        )
+        model = mass_model.build_mass_model(
+            "neutral_pose", description, catalog, mass_model.BasicMotionAssumptions(), 0.0, 0.0)
+        wanted = math.radians(description.viewer.stance_toe_angle_deg)
+        for leg, chain in model.legs.items():
+            self.assertAlmostEqual(
+                mass_model.toe_ground_angle_rad(chain.toe_joint, chain.toe_endpoint), wanted, places=9, msg=leg)
+            # The tip is on its target and ahead of the toe joint.
+            self.assertLess(chain.target_residual_m, 1e-9, leg)
+            self.assertEqual(chain.ik_stretch_m, 0.0, leg)
+            self.assertGreater(chain.toe_endpoint[0], chain.toe_joint[0], leg)
 
 
 if __name__ == "__main__":

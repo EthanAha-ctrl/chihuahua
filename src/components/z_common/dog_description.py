@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,8 @@ class GeometryDescription:
     min_reach_xy_m: float
     max_reach_xy_m: float
     min_foot_clearance_m: float
+    front_body_rest_pitch_deg: float
+    rear_body_rest_pitch_deg: float
     visual_tuning: dict[str, bool] = field(default_factory=dict)
 
     def robot_geometry_kwargs(self) -> dict[str, float]:
@@ -52,6 +55,8 @@ class GeometryDescription:
             "min_reach_xy": self.min_reach_xy_m,
             "max_reach_xy": self.max_reach_xy_m,
             "min_foot_clearance": self.min_foot_clearance_m,
+            "front_body_rise": front_body_length * math.tan(math.radians(self.front_body_rest_pitch_deg)),
+            "rear_body_rise": rear_body_length * math.tan(math.radians(self.rear_body_rest_pitch_deg)),
         }
 
 
@@ -68,12 +73,14 @@ class HeadClawDescription:
     neck_length_m: float
     hinge_half_gap_m: float
     jaw_length_m: float
+    neck_rest_pitch_deg: float
     visual_tuning: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
 class ViewerDescription:
     body_z_m: float
+    stance_toe_angle_deg: float
     links: LinkDescription
     head_claw: HeadClawDescription
     visual_tuning: dict[str, bool] = field(default_factory=dict)
@@ -193,6 +200,8 @@ def _load_geometry(data: Mapping[str, Any]) -> GeometryDescription:
         "min_reach_xy_m",
         "max_reach_xy_m",
         "min_foot_clearance_m",
+        "front_body_rest_pitch_deg",
+        "rear_body_rest_pitch_deg",
     )
     values: dict[str, float] = {}
     flags: dict[str, bool] = {}
@@ -213,6 +222,9 @@ def _load_geometry(data: Mapping[str, Any]) -> GeometryDescription:
         raise ValueError("geometry.body_length_total_m must be positive")
     if not 0.0 <= values["front_body_fraction"] <= 1.0:
         raise ValueError("geometry.front_body_fraction must be between 0 and 1")
+    for key in ("front_body_rest_pitch_deg", "rear_body_rest_pitch_deg"):
+        if not -60.0 <= values[key] <= 60.0:
+            raise ValueError(f"geometry.{key} must be between -60 and 60")
     if values["waist_joint_spacing_m"] <= 0.0:
         raise ValueError("geometry.waist_joint_spacing_m must be positive")
     if values["waist_joint_spacing_m"] >= values["body_length_total_m"]:
@@ -229,6 +241,8 @@ def _load_geometry(data: Mapping[str, Any]) -> GeometryDescription:
         min_reach_xy_m=values["min_reach_xy_m"],
         max_reach_xy_m=values["max_reach_xy_m"],
         min_foot_clearance_m=values["min_foot_clearance_m"],
+        front_body_rest_pitch_deg=values["front_body_rest_pitch_deg"],
+        rear_body_rest_pitch_deg=values["rear_body_rest_pitch_deg"],
         visual_tuning=flags,
     )
 
@@ -252,14 +266,19 @@ def _load_viewer(data: Mapping[str, Any]) -> ViewerDescription:
         "neck_length_m",
         "hinge_half_gap_m",
         "jaw_length_m",
+        "neck_rest_pitch_deg",
     )
     claw_values: dict[str, float] = {}
     claw_flags: dict[str, bool] = {}
     for key in claw_keys:
         claw_values[key], claw_flags[key] = _scalar_value_and_flag(head_claw, key, "viewer.head_claw")
 
+    stance_toe_angle_deg = _required_float(viewer, "stance_toe_angle_deg", "viewer")
+    if not 0.0 <= stance_toe_angle_deg <= 90.0:
+        raise ValueError("viewer.stance_toe_angle_deg must be between 0 and 90")
     return ViewerDescription(
         body_z_m=body_z_m,
+        stance_toe_angle_deg=stance_toe_angle_deg,
         links=LinkDescription(
             upper_m=link_values["upper_m"],
             lower_m=link_values["lower_m"],
@@ -270,6 +289,7 @@ def _load_viewer(data: Mapping[str, Any]) -> ViewerDescription:
             neck_length_m=claw_values["neck_length_m"],
             hinge_half_gap_m=claw_values["hinge_half_gap_m"],
             jaw_length_m=claw_values["jaw_length_m"],
+            neck_rest_pitch_deg=claw_values["neck_rest_pitch_deg"],
             visual_tuning=claw_flags,
         ),
         visual_tuning={"body_z_m": body_z_flag},
@@ -376,6 +396,8 @@ def save_dog_description(path: Path, description: DogDescription) -> None:
         "min_reach_xy_m",
         "max_reach_xy_m",
         "min_foot_clearance_m",
+        "front_body_rest_pitch_deg",
+        "rear_body_rest_pitch_deg",
     )
     geometry = dict(_required_mapping(data, "geometry", "description"))
     geometry.pop("front_body_length_m", None)
@@ -410,6 +432,7 @@ def save_dog_description(path: Path, description: DogDescription) -> None:
         "neck_length_m",
         "hinge_half_gap_m",
         "jaw_length_m",
+        "neck_rest_pitch_deg",
     ):
         head_claw[key] = _tunable_scalar_record(
             getattr(description.viewer.head_claw, key),

@@ -100,26 +100,6 @@ def leg_bounds_rad(description: DogDescription) -> tuple[np.ndarray, np.ndarray,
     return lower, upper, bias
 
 
-def leg_endpoint_from_angles(
-    description: DogDescription,
-    pose: basic_motion.BodyPose,
-    leg_name: str,
-    angles_rad: np.ndarray,
-    target_m: np.ndarray,
-) -> np.ndarray:
-    chain = basic_motion.solve_leg_chain_from_angles(
-        description,
-        pose,
-        leg_name,
-        float(angles_rad[0]),
-        float(angles_rad[1]),
-        float(angles_rad[2]),
-        float(angles_rad[3]),
-        requested_toe_endpoint=target_m,
-    )
-    return chain.toe_endpoint
-
-
 def initial_leg_ik_seeds(
     description: DogDescription,
     pose: basic_motion.BodyPose,
@@ -159,6 +139,27 @@ def initial_leg_ik_seeds(
     return [clamped_array(seed, lower, upper) for seed in seeds]
 
 
+# Weight of the toe-angle residual relative to the position residual. Position comes first:
+# when joint limits make both impossible, the tip stays closer to its target.
+TOE_ANGLE_WEIGHT = 0.1
+
+
+def leg_residual(
+    description: DogDescription,
+    pose: basic_motion.BodyPose,
+    leg_name: str,
+    angles_rad: np.ndarray,
+    target_m: np.ndarray,
+) -> np.ndarray:
+    """Tip position error (3) and weighted toe ground-angle error expressed as a length (1)."""
+    chain = basic_motion.solve_leg_chain_from_angles(
+        description, pose, leg_name, *(float(value) for value in angles_rad), requested_toe_endpoint=target_m)
+    wanted = math.sin(math.radians(description.viewer.stance_toe_angle_deg))
+    actual = math.sin(basic_motion.toe_ground_angle_rad(chain.toe_joint, chain.toe_endpoint))
+    toe_error = TOE_ANGLE_WEIGHT * description.viewer.links.distal_endpoint_m * (wanted - actual)
+    return np.append(target_m - chain.toe_endpoint, toe_error)
+
+
 def finite_difference_jacobian(
     description: DogDescription,
     pose: basic_motion.BodyPose,
@@ -168,7 +169,8 @@ def finite_difference_jacobian(
     lower: np.ndarray,
     upper: np.ndarray,
 ) -> np.ndarray:
-    jacobian = np.zeros((3, 4), dtype=float)
+    """d(residual)/d(angles), 4 x 4."""
+    jacobian = np.zeros((4, 4), dtype=float)
     epsilon = 1e-5
     for idx in range(4):
         plus = angles_rad.copy()
@@ -178,9 +180,10 @@ def finite_difference_jacobian(
         denom = plus[idx] - minus[idx]
         if denom <= 1e-12:
             continue
-        plus_endpoint = leg_endpoint_from_angles(description, pose, leg_name, plus, target_m)
-        minus_endpoint = leg_endpoint_from_angles(description, pose, leg_name, minus, target_m)
-        jacobian[:, idx] = (plus_endpoint - minus_endpoint) / denom
+        jacobian[:, idx] = (
+            leg_residual(description, pose, leg_name, plus, target_m)
+            - leg_residual(description, pose, leg_name, minus, target_m)
+        ) / denom
     return jacobian
 
 
@@ -193,26 +196,29 @@ def solve_leg_ik(
     tolerance_m: float = 1e-5,
     max_iterations: int = 70,
 ) -> LegIKSolution:
+    """Joint angles within limits that put the toe tip on the target with the toe at the stance angle."""
     lower, upper, _bias = leg_bounds_rad(description)
     best_angles: np.ndarray | None = None
-    best_residual = math.inf
+    best_cost = math.inf
     best_iterations = 0
 
-    for seed in initial_leg_ik_seeds(description, pose, leg_name, target_m, previous_angles_rad):
+    analytic, _stretch = basic_motion.leg_angles_for_toe_target(description, pose, leg_name, target_m)
+    seeds = [clamped_array(np.array(analytic, dtype=float), lower, upper)]
+    seeds += initial_leg_ik_seeds(description, pose, leg_name, target_m, previous_angles_rad)
+    for seed in seeds:
         angles = seed.copy()
         damping = 1e-4
         iterations_used = 0
         for iteration in range(max_iterations):
             iterations_used = iteration + 1
-            endpoint = leg_endpoint_from_angles(description, pose, leg_name, angles, target_m)
-            residual = target_m - endpoint
+            residual = leg_residual(description, pose, leg_name, angles, target_m)
             residual_norm = float(np.linalg.norm(residual))
             if residual_norm <= tolerance_m:
                 break
 
             jacobian = finite_difference_jacobian(description, pose, leg_name, target_m, angles, lower, upper)
             lhs = jacobian.T @ jacobian + damping * np.eye(4)
-            rhs = jacobian.T @ residual
+            rhs = -jacobian.T @ residual
             try:
                 delta = np.linalg.solve(lhs, rhs)
             except np.linalg.LinAlgError:
@@ -224,21 +230,20 @@ def solve_leg_ik(
                 delta *= max_step / step_norm
 
             candidate = clamped_array(angles + delta, lower, upper)
-            candidate_residual = float(
-                np.linalg.norm(target_m - leg_endpoint_from_angles(description, pose, leg_name, candidate, target_m))
-            )
-            if candidate_residual <= residual_norm + 1e-12:
+            candidate_norm = float(np.linalg.norm(leg_residual(description, pose, leg_name, candidate, target_m)))
+            if candidate_norm <= residual_norm + 1e-12:
                 angles = candidate
                 damping = max(damping * 0.7, 1e-8)
             else:
                 damping = min(damping * 10.0, 1e2)
 
-        final_endpoint = leg_endpoint_from_angles(description, pose, leg_name, angles, target_m)
-        final_residual = float(np.linalg.norm(target_m - final_endpoint))
-        if final_residual < best_residual:
-            best_residual = final_residual
+        cost = float(np.linalg.norm(leg_residual(description, pose, leg_name, angles, target_m)))
+        if cost < best_cost:
+            best_cost = cost
             best_angles = angles.copy()
             best_iterations = iterations_used
+        if best_cost <= tolerance_m:
+            break
 
     if best_angles is None:
         raise RuntimeError(f"No IK seed was attempted for {leg_name}")
@@ -253,14 +258,15 @@ def solve_leg_ik(
         float(best_angles[3]),
         requested_toe_endpoint=target_m,
     )
+    position_residual = float(np.linalg.norm(target_m - chain.toe_endpoint))
     return LegIKSolution(
         leg_name=leg_name,
         target_m=np.array(target_m, dtype=float),
         chain=chain,
         angles_rad={joint: float(best_angles[idx]) for idx, joint in enumerate(LEG_JOINT_TYPES)},
-        residual_m=best_residual,
+        residual_m=position_residual,
         iterations=best_iterations,
-        reached=best_residual <= tolerance_m,
+        reached=best_cost <= tolerance_m,
     )
 
 

@@ -25,8 +25,16 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
   `hip_ab` 和 `hip_pitch` 不再堆在同一个 body 里。
 - `head_claw` 遵循 pygame viewer / Basic motion mass model 的语义：upper
   jaw 和 lower jaw 由同一个 control 反向联动，对称开合。
-- 默认 actuator 是 MuJoCo torque motor，control slider 是 Nm 级扭矩命令，
-  不是 position-servo angle target。
+- 默认 actuator 是 MuJoCo torque motor。关节位置保持在 Python 侧完成：
+  `torque = kp * (target - q) - kd * qdot`，再按各执行器的力矩上限限幅
+  （`position_hold_torques`，kp = 25 N·m/rad，kd = 0.4 N·m·s/rad）。
+- 膝关节的并联弹簧：参数（刚度、平衡角、offset、凹轮 a、b、phi0）作为
+  `<custom><numeric name="knee_spring_front|rear">` 写进 MJCF。力矩是膝弯角的
+  非线性函数（椭圆凹轮），MJCF 的被动元件表达不了，由 `KneeSpringField` 在每个
+  仿真步按 `z_common/knee_spring.py` 算出，写入膝关节的 `qfrc_applied`。膝弯角由
+  髋、膝、趾关节三个刚体原点量得。
+- `simulate_position_hold` 在重力下保持导出的姿态，报告躯干高度变化、
+  着地的 geom、地面法向力之和，以及各执行器的均方根与峰值力矩。
 - 默认 MuJoCo body tree 由 `MujocoTopologySpec` / `MujocoBodySpec` 数据树
   递归 emit，不再由 viewer-safe builder 手写 nested `<body>` XML 调用。
 - 导出四个 foot contact geoms、collision-enabled structural capsule geoms
@@ -42,7 +50,7 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
 
 当前 MuJoCo 不覆盖：
 
-- closed-loop balance controller
+- closed-loop balance controller（位置保持只是逐关节 PD，不做平衡）
 - real gait dynamics
 - actuator current / thermal state integration
 - frictional tangential force solve
@@ -50,7 +58,7 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
 - measured hip bearing spacing / servo housing geometry
 - arbitrary robot topology loaded from an external schema
 - MuJoCo-to-FEM automatic load application
-- proof that the robot can stand or walk
+- proof that the robot can walk
 
 ## Entry Point
 
@@ -60,8 +68,11 @@ Open the default MuJoCo stand model directly in MuJoCo's native GUI:
 uv run python -m src.components.b_mujoco_sim.view_mujoco
 ```
 
-This launcher has no arguments. It refreshes the default MuJoCo MJCF in
-`artifacts/mujoco/mujoco_viewer/` and opens MuJoCo's viewer. The launcher exports
+It refreshes the default MuJoCo MJCF in `artifacts/mujoco/mujoco_viewer/` and
+opens MuJoCo's viewer with every joint held at the exported pose, so the body
+stands under gravity. While the hold is active it writes the control values, so
+the control sliders show the hold torques. Pass `--no-hold` to open the model
+with raw torque sliders instead. The launcher exports
 a gravity-on GUI inspection model with four real foot contact geoms on the
 ground plane. Visible structural capsules are also collision-enabled. It does
 not use invisible foot-anchor bodies or foot-pin equalities. The control panel

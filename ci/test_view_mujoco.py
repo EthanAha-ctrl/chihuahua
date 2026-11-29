@@ -5,7 +5,7 @@ import mujoco
 import numpy as np
 import yaml
 
-from src.components.b_mujoco_sim import view_mujoco
+from src.components.b_mujoco_sim import mujoco_contact, view_mujoco
 from src.components.z_common import mass_model
 class ViewMujocoLauncherTest(unittest.TestCase):
     FOOT_CONTACT_NAMES = {
@@ -73,6 +73,61 @@ class ViewMujocoLauncherTest(unittest.TestCase):
                 body = root.find(f".//body[@name='{leg}_{suffix}_body']")
                 self.assertIsNotNone(body)
                 self.assertEqual(len(body.findall("joint")), 1)
+
+    def test_default_launcher_case_stands_under_position_hold(self):
+        case = view_mujoco.build_default_case()
+        result = mujoco_contact.simulate_position_hold(case.mjcf_path, duration_s=3.0)
+
+        # Only the four feet touch the ground and together they carry the weight.
+        self.assertEqual(set(result.ground_contact_geoms), self.FOOT_CONTACT_NAMES)
+        self.assertAlmostEqual(result.ground_normal_force_n, result.weight_n, delta=0.02 * result.weight_n)
+        self.assertGreater(result.root_height_change_m, -0.02)
+        self.assertLess(result.max_joint_error_rad, 0.09)
+
+        # Holding the stance stays within every actuator's continuous torque.
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        catalog = mass_model.load_catalog(
+            mass_model.DEFAULT_MATERIALS_PATH,
+            mass_model.DEFAULT_ACTUATORS_PATH,
+            mass_model.DEFAULT_BATTERIES_PATH,
+            **description.catalog_selection(),
+        )
+        for name, rms in result.rms_torque_nm.items():
+            joint = name.removesuffix("_motor")
+            joint_type = mass_model.joint_type_for_name(joint)
+            continuous = catalog.actuators[catalog.actuator_assignments[joint_type]].continuous_torque_nm
+            self.assertLess(rms, continuous, name)
+
+    def test_default_launcher_case_carries_knee_spring_parameters(self):
+        case = view_mujoco.build_default_case()
+        model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        field = mujoco_contact.KneeSpringField(model)
+
+        self.assertEqual([leg for leg, *_rest in field.legs], list(mass_model.LEG_ORDER))
+        for leg, spring, *_rest in field.legs:
+            expected = description.build.knee_springs["front" if leg.startswith("front") else "rear"]
+            self.assertAlmostEqual(spring.stiffness_n_per_m, float(expected["stiffness_n_per_m"]), places=6)
+            self.assertAlmostEqual(spring.cam_a_m, float(expected["cam_a_m"]), places=9)
+            self.assertAlmostEqual(spring.cam_b_m, float(expected["cam_b_m"]), places=9)
+
+    def test_knee_springs_unload_the_knee_motors_when_standing(self):
+        case = view_mujoco.build_default_case()
+        without = mujoco_contact.simulate_position_hold(case.mjcf_path, duration_s=3.0, knee_springs=False)
+        with_springs = mujoco_contact.simulate_position_hold(case.mjcf_path, duration_s=3.0, knee_springs=True)
+
+        self.assertEqual(set(with_springs.ground_contact_geoms), self.FOOT_CONTACT_NAMES)
+        for leg in mass_model.LEG_ORDER:
+            name = f"{leg}_knee_bend_motor"
+            self.assertGreater(with_springs.knee_spring_torque_nm[leg], 0.0)
+            self.assertEqual(without.knee_spring_torque_nm[leg], 0.0)
+            if leg.startswith("front"):
+                # The front knees carry the stance load; the spring takes most of it.
+                self.assertLess(with_springs.rms_torque_nm[name], 0.5 * without.rms_torque_nm[name], name)
+            else:
+                # The rear knees sit almost under the foot and carry little either way.
+                self.assertLess(with_springs.rms_torque_nm[name], 0.1, name)
+                self.assertLess(without.rms_torque_nm[name], 0.1, name)
 
     def test_default_launcher_case_reports_data_topology_tree(self):
         case = view_mujoco.build_default_case()
@@ -146,8 +201,6 @@ class ViewMujocoLauncherTest(unittest.TestCase):
 
         self.assertAlmostEqual(float(model.body_mass.sum()), expected_mass, places=8)
         self.assertLess(body_masses["robot_free_root"], expected_mass * 0.25)
-        self.assertGreater(body_masses["waist_yaw_body"], 0.30)
-        self.assertGreater(body_masses["waist_pitch_body"], 0.30)
         description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
         catalog = mass_model.load_catalog(
             mass_model.DEFAULT_MATERIALS_PATH,
@@ -158,6 +211,10 @@ class ViewMujocoLauncherTest(unittest.TestCase):
 
         def actuator_mass(joint_type):
             return catalog.actuators[catalog.actuator_assignments[joint_type]].mass_kg
+
+        # Each waist body carries at least its own actuator.
+        self.assertGreaterEqual(body_masses["waist_yaw_body"], actuator_mass("waist_yaw"))
+        self.assertGreaterEqual(body_masses["waist_pitch_body"], actuator_mass("waist_pitch"))
 
         # Each actuator-bearing body carries at least its assigned actuator.
         self.assertGreaterEqual(body_masses["front_left_hip_ab_body"], actuator_mass("hip_ab") - 1e-9)

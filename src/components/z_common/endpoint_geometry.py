@@ -57,6 +57,11 @@ class RobotGeometry:
 
     min_foot_clearance: float
 
+    # Fixed (non-actuated) shape of the trunk: how far the shoulder / hip line sits above
+    # the waist joints. The body lengths above are horizontal projections.
+    front_body_rise: float = 0.0
+    rear_body_rise: float = 0.0
+
 
 @dataclass(frozen=True)
 class FrameState:

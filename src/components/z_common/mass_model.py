@@ -13,7 +13,7 @@ import argparse
 import csv
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -408,8 +408,11 @@ def make_body_pose(g: RobotGeometry, body_z_m: float, waist_yaw_deg: float, wais
     waist_yaw_rad = math.radians(waist_yaw_deg)
     waist_pitch_rad = math.radians(waist_pitch_deg)
     yaw_xy, pitch_xy = waist_joint_points(g, waist_yaw_rad)
-    yaw_joint = v3(float(yaw_xy[0]), float(yaw_xy[1]), body_z_m)
-    pitch_joint = v3(float(pitch_xy[0]), float(pitch_xy[1]), body_z_m)
+    # `body_z_m` is the hip height. The trunk has a fixed shape: the rear segment rises from
+    # the waist to the hips, so the waist joints sit below the hip line.
+    waist_z_m = body_z_m - g.rear_body_rise
+    yaw_joint = v3(float(yaw_xy[0]), float(yaw_xy[1]), waist_z_m)
+    pitch_joint = v3(float(pitch_xy[0]), float(pitch_xy[1]), waist_z_m)
 
     rear_forward = np.array([1.0, 0.0, 0.0])
     rear_left = np.array([0.0, 1.0, 0.0])
@@ -424,8 +427,8 @@ def make_body_pose(g: RobotGeometry, body_z_m: float, waist_yaw_deg: float, wais
     )
     front_up = normalized(np.cross(front_forward, front_left))
 
-    front_mid = pitch_joint + front_forward * g.front_body_length
-    rear_mid = yaw_joint - rear_forward * g.rear_body_length
+    front_mid = pitch_joint + front_forward * g.front_body_length + front_up * g.front_body_rise
+    rear_mid = yaw_joint - rear_forward * g.rear_body_length + rear_up * g.rear_body_rise
     hips: dict[str, np.ndarray] = {}
     bases: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
     for name in LEG_ORDER:
@@ -457,54 +460,94 @@ def leg_endpoint_targets(g: RobotGeometry) -> dict[str, np.ndarray]:
     return {name: v3(float(point[0]), float(point[1]), 0.0) for name, point in foot_xy.items()}
 
 
+def leg_joint_axes(pose: BodyPose, leg_name: str) -> tuple[np.ndarray, np.ndarray]:
+    """Rotation axes of one leg: (hip abduction axis, pitch axis).
+
+    Abduction is mirrored left/right, so a positive angle swings either leg outward. The pitch
+    axis is shared by hip pitch, knee and toe, and is the same lateral axis on both sides, so
+    left and right legs bend alike. Its sign differs between front and rear: a positive knee
+    angle puts the front knee behind the hip (elbow-like) and the rear knee ahead of it.
+    """
+    forward, outward, down = pose.bases[leg_name]
+    hip_ab_axis = normalized(np.cross(down, outward))
+    knee_back = normalized(np.cross(down, forward))
+    pitch_axis = knee_back if leg_name.startswith("front") else -knee_back
+    return hip_ab_axis, pitch_axis
+
+
+WORLD_DOWN = np.array([0.0, 0.0, -1.0])
+
+
+def toe_ground_angle_rad(toe_joint: np.ndarray, toe_endpoint: np.ndarray) -> float:
+    """Angle between the toe segment and the ground; positive when the tip is below the toe joint."""
+    toe = np.asarray(toe_endpoint, float) - np.asarray(toe_joint, float)
+    return math.asin(max(-1.0, min(1.0, float(toe @ WORLD_DOWN) / float(np.linalg.norm(toe)))))
+
+
+def leg_angles_for_toe_target(
+    description: DogDescription,
+    pose: BodyPose,
+    leg_name: str,
+    toe_endpoint: np.ndarray,
+) -> tuple[tuple[float, float, float, float], float]:
+    """Joint angles (hip_ab, hip_pitch, knee_bend, toe_bend) that put the toe tip on the target.
+
+    The leg has four joints and the tip position fixes three; the fourth is used to hold the
+    toe segment at `viewer.stance_toe_angle_deg` to the ground, pointing forward. Returns the
+    angles and the reach shortfall in metres (0 when the target is reachable).
+    """
+    hip = pose.hips[leg_name]
+    forward, outward, down = pose.bases[leg_name]
+    _hip_ab_axis, pitch_axis = leg_joint_axes(pose, leg_name)
+    links = description.viewer.links
+    upper, lower, toe = links.upper_m, links.lower_m, links.distal_endpoint_m
+    offset = np.asarray(toe_endpoint, float) - hip
+
+    # Every segment keeps the same outward component, so abduction follows from the lateral offset.
+    lateral = float(offset @ outward) / (upper + lower + toe)
+    if abs(lateral) > 0.95:
+        raise ValueError(f"{leg_name}: toe target is too far sideways for the leg")
+    hip_ab = math.asin(lateral)
+    sagittal = math.cos(hip_ab)
+    swing = np.cross(pitch_axis, down)      # direction a segment tilts towards for a positive pitch angle
+
+    def direction(angle: float) -> np.ndarray:
+        return lateral * outward + sagittal * (down * math.cos(angle) + swing * math.sin(angle))
+
+    # Toe segment: fixed angle to the ground, tip ahead of the toe joint.
+    a = sagittal * float(WORLD_DOWN @ down)
+    b = sagittal * float(WORLD_DOWN @ swing)
+    k = math.sin(math.radians(description.viewer.stance_toe_angle_deg)) - lateral * float(WORLD_DOWN @ outward)
+    scale = math.hypot(a, b)
+    if scale < 1e-9 or abs(k) > scale:
+        raise ValueError(f"{leg_name}: the stance toe angle cannot be reached in this body pose")
+    centre, spread = math.atan2(b, a), math.acos(k / scale)
+    toe_angle = max((centre + spread, centre - spread), key=lambda angle: float(direction(angle) @ forward))
+    toe_joint = np.asarray(toe_endpoint, float) - toe * direction(toe_angle)
+
+    # Two-link solve for hip -> toe joint in the leg's sagittal coordinates.
+    reach_vector = toe_joint - hip
+    along_down, along_swing = float(reach_vector @ down), float(reach_vector @ swing)
+    reach = math.hypot(along_down, along_swing) / sagittal
+    min_reach, max_reach = abs(upper - lower) + 1e-9, upper + lower - 1e-9
+    stretch = sagittal * (max(0.0, reach - max_reach) + max(0.0, min_reach - reach))
+    reach = min(max(reach, min_reach), max_reach)
+    knee_bend = math.pi - math.acos(max(-1.0, min(1.0, (upper * upper + lower * lower - reach * reach) / (2.0 * upper * lower))))
+    hip_pitch = math.atan2(along_swing, along_down) - math.atan2(lower * math.sin(knee_bend), upper + lower * math.cos(knee_bend))
+    toe_bend = math.remainder(toe_angle - (hip_pitch + knee_bend), 2.0 * math.pi)
+    return (hip_ab, hip_pitch, knee_bend, toe_bend), stretch
+
+
 def solve_leg_chain(
     description: DogDescription,
     pose: BodyPose,
     leg_name: str,
     toe_endpoint: np.ndarray,
 ) -> LegChain:
-    hip = pose.hips[leg_name]
-    forward, outward, down = pose.bases[leg_name]
-    links = description.viewer.links
-    hip_to_foot = toe_endpoint - hip
-    toe_axis = normalized(hip_to_foot)
-    if float(np.linalg.norm(toe_axis)) < 1e-12:
-        toe_axis = down
-    requested_toe_joint = toe_endpoint - toe_axis * links.distal_endpoint_m
-
-    target = requested_toe_joint - hip
-    target_dist = float(np.linalg.norm(target))
-    upper = links.upper_m
-    lower = links.lower_m
-    min_reach = abs(upper - lower) + 1e-9
-    max_reach = upper + lower - 1e-9
-    clamped_dist = min(max(target_dist, min_reach), max_reach)
-    stretch = max(0.0, target_dist - max_reach) + max(0.0, min_reach - target_dist)
-
-    target_dir = normalized(target)
-    if target_dist < 1e-12:
-        target_dir = down
-    bend_dir = down - target_dir * float(np.dot(down, target_dir))
-    if float(np.linalg.norm(bend_dir)) < 1e-12:
-        bend_dir = forward - target_dir * float(np.dot(forward, target_dir))
-    if float(np.linalg.norm(bend_dir)) < 1e-12:
-        bend_dir = outward - target_dir * float(np.dot(outward, target_dir))
-    bend_dir = normalized(bend_dir)
-
-    toe_joint = hip + target_dir * clamped_dist
-    solved_toe_endpoint = toe_joint + toe_axis * links.distal_endpoint_m
-
-    along = (upper * upper + clamped_dist * clamped_dist - lower * lower) / (2.0 * clamped_dist)
-    bend = math.sqrt(max(0.0, upper * upper - along * along))
-    knee = hip + target_dir * along + bend_dir * bend
-    return LegChain(
-        hip=hip,
-        knee=knee,
-        toe_joint=toe_joint,
-        solved_toe_endpoint=solved_toe_endpoint,
-        requested_toe_endpoint=toe_endpoint,
-        ik_stretch_m=stretch,
-    )
+    """Leg chain for a toe-tip target, with the toe held at the stance angle to the ground."""
+    angles, stretch = leg_angles_for_toe_target(description, pose, leg_name, toe_endpoint)
+    chain = solve_leg_chain_from_angles(description, pose, leg_name, *angles, requested_toe_endpoint=toe_endpoint)
+    return replace(chain, ik_stretch_m=stretch)
 
 
 def solve_leg_chain_from_angles(
@@ -521,8 +564,7 @@ def solve_leg_chain_from_angles(
     forward, outward, down = pose.bases[leg_name]
     links = description.viewer.links
 
-    hip_ab_axis = normalized(np.cross(down, outward))
-    leg_pitch_axis = normalized(-outward)
+    hip_ab_axis, leg_pitch_axis = leg_joint_axes(pose, leg_name)
 
     upper_dir = rotate_about_axis(down, hip_ab_axis, hip_ab_rad)
     upper_dir = normalized(rotate_about_axis(upper_dir, leg_pitch_axis, hip_pitch_rad))
@@ -564,7 +606,9 @@ def make_head_chain_from_angles(
 
     body_anchor = pose.front_mid
     neck_origin = body_anchor
-    hinge = neck_origin + forward * claw.neck_length_m
+    # The neck link has a fixed upward slant; the head stays aligned with the joint frame.
+    neck_rest = math.radians(claw.neck_rest_pitch_deg)
+    hinge = neck_origin + claw.neck_length_m * (forward * math.cos(neck_rest) + local_up * math.sin(neck_rest))
     upper_hinge = hinge + local_up * claw.hinge_half_gap_m
     lower_hinge = hinge - local_up * claw.hinge_half_gap_m
     upper_tip = upper_hinge + claw.jaw_length_m * (forward * math.cos(claw_open) + local_up * math.sin(claw_open))
@@ -674,8 +718,8 @@ def build_mass_model_from_chains(
     elastomer = catalog.materials[catalog.elastomer_material]
 
     body_width = 2.0 * g.body_half_width
-    front_body_com = pose.pitch_joint + pose.front_forward * (0.5 * g.front_body_length)
-    rear_body_com = pose.yaw_joint - np.array([1.0, 0.0, 0.0]) * (0.5 * g.rear_body_length)
+    front_body_com = 0.5 * (pose.pitch_joint + pose.front_mid)
+    rear_body_com = 0.5 * (pose.yaw_joint + pose.rear_mid)
     waist_com = 0.5 * (pose.yaw_joint + pose.pitch_joint)
 
     battery_com, battery_mount = mounted_payload_position(
@@ -691,7 +735,7 @@ def build_mass_model_from_chains(
             kind="printed_structure",
             mass_kg=box_mass(
                 structural,
-                g.front_body_length,
+                float(np.linalg.norm(pose.front_mid - pose.pitch_joint)),
                 body_width,
                 assumptions.body_height_m,
                 assumptions.body_equivalent_fill_fraction,
@@ -705,7 +749,7 @@ def build_mass_model_from_chains(
             kind="printed_structure",
             mass_kg=box_mass(
                 structural,
-                g.rear_body_length,
+                float(np.linalg.norm(pose.rear_mid - pose.yaw_joint)),
                 body_width,
                 assumptions.body_height_m,
                 assumptions.body_equivalent_fill_fraction,

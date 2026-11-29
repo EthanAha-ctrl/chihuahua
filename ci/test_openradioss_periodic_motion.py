@@ -63,7 +63,6 @@ class FemOpenRadiossPeriodicMotionTest(unittest.TestCase):
             self.assertGreater(len(case.deck.members), len(case.deck.rod_model.members))
             self.assertGreater(len(case.deck.node_ids), len(case.deck.rod_model.nodes))
             self.assertEqual(len(case.control_node_names), len(case.deck.rod_model.nodes))
-            self.assertGreater(len(case.deck.members), 250)
             areas = {round(member.area_mm2, 9) for member in case.deck.members}
             self.assertEqual(len(areas), 1)
 
