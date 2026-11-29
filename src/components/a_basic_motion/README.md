@@ -13,7 +13,11 @@ output：质量与力矩表、足端残差、关节指令，以及逐帧可行�
 | [`z_common/mass_model.py`](../z_common/mass_model.py) | 质量模型、力矩估算、腿链求解                |
 | [`z_common/tendon/`](../z_common/tendon/)             | 腱传动模块的 CAD                    |
 
-CLI:
+## CLI
+
+均从仓库根目录运行。
+
+### 质量模型
 
 ```bash
 uv run python -m src.components.z_common.mass_model --out-dir /tmp/chihuahua_basic_motion_acceptance
@@ -57,13 +61,24 @@ Manufacturer drawings: `vendor/components/motor/` (including `sources.json`).
 Generated STEP, geometry, screenshots and review bundles: `artifacts/ri_tendon_module/`.
 
 ```bash
-uv run --with cadquery --with trimesh --with fast-simplification python -m src.components.z_common.tendon.build_cad
+uv run python -m src.components.z_common.tendon.build_cad
 uv run python -m src.components.z_common.tendon.publish_view --renderer /absolute/path/to/render.py
 ```
 
 The publisher requires an explicit renderer and all listed validation artifacts;
 missing inputs are errors. CAD rebuild was verified with the command above;
 the obsolete local CAD environment has been removed.
+
+### 验收
+
+Both commands must pass:
+
+```bash
+uv run python -m unittest ci/test_basic_motion_acceptance.py
+uv run python -m src.components.z_common.mass_model --out-dir /tmp/chihuahua_basic_motion_acceptance
+```
+
+相关测试：`ci/test_basic_motion_acceptance.py`、`ci/test_ik_control.py`、`ci/test_pygame_mass_viewer_ik.py`。
 
 ## 范围之外
 
@@ -75,17 +90,6 @@ the obsolete local CAD environment has been removed.
 - FEM.
 - MuJoCo.
 - Printable CAD validation.
-
-## 验收
-
-Both commands must pass:
-
-```bash
-uv run python -m unittest ci/test_basic_motion_acceptance.py
-uv run python -m src.components.z_common.mass_model --out-dir /tmp/chihuahua_basic_motion_acceptance
-```
-
-相关测试：`ci/test_basic_motion_acceptance.py`、`ci/test_ik_control.py`、`ci/test_pygame_mass_viewer_ik.py`。
 
 ## 逐帧可行性检查
 

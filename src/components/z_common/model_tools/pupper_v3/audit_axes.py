@@ -1,5 +1,5 @@
 """Measure 37 mm circular STL interface faces; retain residuals against URDF axes.
-Run: uv run --with trimesh --with scipy python -m src.components.z_common.model_tools.pupper_v3.audit_axes
+Run: uv run python -m src.components.z_common.model_tools.pupper_v3.audit_axes
 The radius band identifies these interface disks; it is not a universal joint detector.
 Axes are unoriented lines, so parallel and antiparallel normals are equivalent.
 """

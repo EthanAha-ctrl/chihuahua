@@ -1,5 +1,5 @@
 """Rebuild display-only decimated meshes; URDF/STL geometry remains unchanged.
-uv run --with trimesh --with fast-simplification python -m src.components.z_common.model_tools.pupper_v3.build_view_meshes
+uv run python -m src.components.z_common.model_tools.pupper_v3.build_view_meshes
 """
 from pathlib import Path
 import xml.etree.ElementTree as ET

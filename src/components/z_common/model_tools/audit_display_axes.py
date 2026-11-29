@@ -1,6 +1,6 @@
 """Reproduce mesh-derived display anchors without editing URDF kinematics.
 
-uv run --with trimesh --with scipy --with pycollada python -m src.components.z_common.model_tools.audit_display_axes
+uv run python -m src.components.z_common.model_tools.audit_display_axes
 """
 from pathlib import Path
 import hashlib

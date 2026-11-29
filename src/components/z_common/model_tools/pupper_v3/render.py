@@ -1,4 +1,4 @@
-"""Render bundled URDF visual meshes: uv run --with trimesh python -m src.components.z_common.model_tools.pupper_v3.render."""
+"""Render bundled URDF visual meshes: uv run python -m src.components.z_common.model_tools.pupper_v3.render."""
 from pathlib import Path
 import sys, xml.etree.ElementTree as ET
 import numpy as np

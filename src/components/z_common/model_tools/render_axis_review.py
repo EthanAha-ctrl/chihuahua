@@ -1,7 +1,7 @@
 """Render source meshes and before/after linkage in an identical pose/camera.
 
 Diagnostic only; does not change the interactive viewer's appearance or camera.
-uv run --with trimesh --with scipy --with pycollada python -m src.components.z_common.model_tools.render_axis_review
+uv run python -m src.components.z_common.model_tools.render_axis_review
 """
 from pathlib import Path
 import json

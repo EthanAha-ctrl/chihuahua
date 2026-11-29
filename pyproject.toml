@@ -5,17 +5,22 @@ description = "Lightweight endpoint geometry and pygame visualization for a yaw/
 requires-python = ">=3.12.12,<3.13"
 dependencies = [
     "ai4animation",
+    "cadquery>=2.8.0",
+    "fast-simplification>=0.2.0",
     "hidapi>=0.15.0",
     "libusb-package>=1.0.30.1",
     "markdown-it-py>=4.0,<5",
     "matplotlib>=3.9",
     "mujoco>=3.9.0",
     "numpy>=2.0",
+    "pycollada>=0.9.3",
     "pygame>=2.6",
     "pyobjc-framework-cocoa>=13.0; sys_platform == 'darwin'",
     "pyusb>=1.3.1",
     "pyvista>=0.49.2",
     "pyyaml>=6.0.3",
+    "scipy>=1.18.1",
+    "trimesh>=5.2.2",
 ]
 
 [tool.uv]
