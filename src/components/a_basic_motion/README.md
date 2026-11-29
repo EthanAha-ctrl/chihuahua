@@ -62,12 +62,10 @@ Generated STEP, geometry, screenshots and review bundles: `artifacts/ri_tendon_m
 
 ```bash
 uv run python -m src.components.z_common.tendon.build_cad
-uv run python -m src.components.z_common.tendon.publish_view --renderer /absolute/path/to/render.py
+uv run python -m src.components.z_common.tendon.publish_view
 ```
 
-The publisher requires an explicit renderer and all listed validation artifacts;
-missing inputs are errors. CAD rebuild was verified with the command above;
-the obsolete local CAD environment has been removed.
+`build_cad` 生成 STEP 与几何数据，约需 3 分钟。`publish_view` 把几何数据写成一个可独立打开的交互网页 `artifacts/ri_tendon_module/ri-tendon-assembly.html`：拖动旋转，滚轮缩放，点击零件查看说明，可切换五个装配视图、按装配阶段显示、爆炸展开。网页运行时从 jsdelivr 加载 three.js，需要联网。缺少输入时报错。
 
 ### 验收
 
