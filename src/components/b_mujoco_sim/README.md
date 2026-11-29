@@ -28,6 +28,11 @@ MuJoCo first-light 不是完整行走仿真，也不是闭环 balance controller
 - 默认 actuator 是 MuJoCo torque motor。关节位置保持在 Python 侧完成：
   `torque = kp * (target - q) - kd * qdot`，再按各执行器的力矩上限限幅
   （`position_hold_torques`，kp = 25 N·m/rad，kd = 0.4 N·m·s/rad）。
+- 执行器外形包络：21 个执行器按 joint list 的 `envelope_shape` 与 `envelope_size_mm` 画成半透明的圆柱或长方体
+  （geom group 2，名字为 `<关节>_envelope`）。只作显示，不参与接触，不带质量。摆放规则写在
+  `mujoco_contact.actuator_envelopes`：髋俯仰在髋点、轴线横向、挂在腿平面外侧；髋外展在躯干内纵向平放，位于髋与腰之间；
+  膝的在大腿上，趾的在小腿上；腰的两个在各自关节上；颈偏航在前躯内，颈俯仰在颈段上；头爪是绳驱的，舵机在前躯里、颈偏航舵机的正下方，位置取自质量模型。
+  绳本身目前没有建模，头爪关节仍由一个理想的力矩执行器驱动。
 - 膝关节的并联弹簧：参数（刚度、平衡角、offset、凹轮 a、b、phi0）作为
   `<custom><numeric name="knee_spring_front|rear">` 写进 MJCF。力矩是膝弯角的
   非线性函数（椭圆凹轮），MJCF 的被动元件表达不了，由 `KneeSpringField` 在每个

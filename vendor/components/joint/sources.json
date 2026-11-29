@@ -1,0 +1,32 @@
+[
+  {
+    "file": "ake40-6-quasi-direct-drive-3d-drawing.zip",
+    "url": "https://www.cubemars.com/data/cms/202610/ake40-6-quasi-direct-drive-3d-drawing.zip",
+    "sha256": "f463ad3848a9f7717aadaa3ae842a9ad93ff23c6885b5768dff3a3ac04d3d208"
+  },
+  {
+    "file": "ake50-8-quasi-direct-drive-3d-drawing.zip",
+    "url": "https://www.cubemars.com/data/cms/202610/ake50-8-quasi-direct-drive-3d-drawing.zip",
+    "sha256": "c52d012f2eb2175e04e8d908b1ab344bc22d33cb716ed5bbd8a63e0efdd8a8d8"
+  },
+  {
+    "file": "ake60-8-quasi-direct-drive-3d-drawing.zip",
+    "url": "https://www.cubemars.com/data/cms/202602/ake60-8-quasi-direct-drive-3d-drawing.zip",
+    "sha256": "ba95961fcb58189ddabf68fffa3520c8cdc69e08bf803b80d2ea6d51bd5f1da2"
+  },
+  {
+    "file": "ake40-6/AKE40-6-KV90-A.STEP",
+    "source_archive": "ake40-6 ZIP",
+    "sha256": "aa38bee75540c227e37a9da45ca436d6486596b5910d9938f3c1324fc685b413"
+  },
+  {
+    "file": "ake50-8/AKE50-8 KV110.STEP",
+    "source_archive": "ake50-8 ZIP",
+    "sha256": "954d9b23a8236f8616fd3c0194f7bafc5f91d52966426b3c6de77d6dcce3a441"
+  },
+  {
+    "file": "ake60-8/AKE60-8-KV80.STEP",
+    "source_archive": "ake60-8 ZIP",
+    "sha256": "0ca23ce236937cd1452014d1a472d4f2157e9d668b9a8edc665a3e92fc69d245"
+  }
+]

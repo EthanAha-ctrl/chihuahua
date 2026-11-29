@@ -668,6 +668,33 @@ def add_actuator_element(
     )
 
 
+def actuator_envelope_size(actuator: Actuator) -> tuple[str, tuple[float, ...]]:
+    """Envelope from the joint list: cylinder = (diameter, length), box = (length, width, height), in m."""
+    shape = str(actuator.properties.get("envelope_shape", "")).strip()
+    raw = str(actuator.properties.get("envelope_size_mm", "")).strip()
+    try:
+        size = tuple(float(part) / 1000.0 for part in raw.split("x"))
+    except ValueError as exc:
+        raise ValueError(f"{actuator.name}: envelope_size_mm {raw!r} is not numeric") from exc
+    if (shape, len(size)) not in {("cylinder", 2), ("box", 3)} or min(size) <= 0.0:
+        raise ValueError(f"{actuator.name}: unsupported envelope {shape!r} {raw!r}")
+    return shape, size
+
+
+def head_claw_actuator_position(catalog: PhysicalCatalog, pose: BodyPose, head: HeadChain) -> np.ndarray:
+    """The head claw is tendon-driven: its actuator sits in the front trunk, under the neck yaw
+    actuator at the neck base, and a tendon through the neck closes the jaws."""
+    claw_shape, claw_size = actuator_envelope_size(catalog.actuators[catalog.actuator_assignments["head_claw"]])
+    yaw_shape, yaw_size = actuator_envelope_size(catalog.actuators[catalog.actuator_assignments["neck_yaw"]])
+    if claw_shape != "box" or yaw_shape != "box":
+        raise ValueError("head claw placement expects box envelopes for the head_claw and neck_yaw actuators")
+    return (
+        head.neck_origin
+        - pose.front_forward * (0.5 * claw_size[0])
+        - pose.front_up * (0.5 * yaw_size[2] + 0.5 * claw_size[2])
+    )
+
+
 def mounted_payload_position(
     placement: np.ndarray,
     mount_frame: str,
@@ -921,7 +948,8 @@ def build_mass_model_from_chains(
     )
     add_actuator_element(elements, catalog, "neck_yaw", "neck_yaw_actuator", head.neck_origin)
     add_actuator_element(elements, catalog, "neck_pitch", "neck_pitch_actuator", head.neck_origin)
-    add_actuator_element(elements, catalog, "head_claw", "head_claw_actuator", head.hinge)
+    add_actuator_element(elements, catalog, "head_claw", "head_claw_actuator",
+                         head_claw_actuator_position(catalog, pose, head))
 
     return MassModel(
         case_name=case_name,
@@ -1095,7 +1123,8 @@ def estimate_torques(
                 notes += f"; plus parallel knee spring {spring_torque:.4g} N·m at {math.degrees(bend):.1f} deg bend"
             raw[f"{leg_name}_{joint_type}"] = (required, notes)
 
-    head_names = {"neck_link", "upper_claw_jaw", "lower_claw_jaw", "head_claw_actuator"}
+    # The head claw actuator is in the front trunk (tendon drive), so the neck does not carry it.
+    head_names = {"neck_link", "upper_claw_jaw", "lower_claw_jaw"}
     claw_names = {"upper_claw_jaw", "lower_claw_jaw"}
     raw["neck_yaw"] = (
         inertia_torque(

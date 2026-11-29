@@ -113,15 +113,20 @@ class IkIKControlTest(unittest.TestCase):
 
     def test_crawl_step_marks_unsupported_frames_unsafe(self):
         description, catalog = self.load_inputs()
-        case = ik.build_ik_case(
-            description,
-            catalog,
-            out_dir=Path("/tmp/ik_test_unused"),
-            primitive="crawl_step",
-            frame_count=5,
-        )
-
-        unsafe = [frame for frame in case.frames if not frame.safety.safe_to_execute]
+        # Lifting a leg without shifting the body leaves a support triangle bounded by one body
+        # diagonal. The COM is on one side of the body centre, so lifting either a front or a
+        # rear leg on the same side must put it outside.
+        unsafe = []
+        for swing_leg in ("front_left", "rear_left"):
+            case = ik.build_ik_case(
+                description,
+                catalog,
+                out_dir=Path("/tmp/ik_test_unused"),
+                primitive="crawl_step",
+                frame_count=5,
+                swing_leg=swing_leg,
+            )
+            unsafe.extend(frame for frame in case.frames if not frame.safety.safe_to_execute)
         self.assertTrue(unsafe)
         reasons = {reason for frame in unsafe for reason in frame.safety.failure_reasons}
         self.assertIn("support_polygon", reasons)

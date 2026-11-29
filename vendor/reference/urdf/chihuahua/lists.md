@@ -20,9 +20,9 @@
 | sources.digitigrade_endpoint_note.url | https://www.britannica.com/science/digitigrade-posture | string |
 | sources.digitigrade_endpoint_note.summary | Dogs and cats are digitigrade: only the phalanges touch while ankle/wrist are elevated. This is the intended analogy for the robot distal endpoint joint, not a tarsus/hock joint.<br> | string |
 | sources.wolf_shoulder_width.url | https://albertaparks.ca/media/6496571/2020-animal-tracks-booklet.pdf | string |
-| sources.wolf_shoulder_width.summary | Shoulder width taken as 0.24 x shoulder height. No direct wolf chest-width measurement was found. Evidence: wolf trail straddle 16-18 cm (Alberta Parks) and 12.5-23 cm (NPS Mount Rainier carnivore tracks) against shoulder height 66-84 cm; wolf-sized shepherd dogs have chest width 16.9-20.4 cm at 69 cm withers height (https://pmc.ncbi.nlm.nih.gov/articles/PMC12535301/), and wolves are described as narrower-chested than dogs. Scaled by stance hip height 0.225 m: shoulder width 0.054 m, hip_half_width_m 0.027. Feet under the shoulders: foot_lateral_outset_m 0. | string |
+| sources.wolf_shoulder_width.summary | Shoulder width taken as 0.24 x shoulder height. No direct wolf chest-width measurement was found. Evidence: wolf trail straddle 16-18 cm (Alberta Parks) and 12.5-23 cm (NPS Mount Rainier carnivore tracks) against shoulder height 66-84 cm; wolf-sized shepherd dogs have chest width 16.9-20.4 cm at 69 cm withers height (https://pmc.ncbi.nlm.nih.gov/articles/PMC12535301/), and wolves are described as narrower-chested than dogs. Scaled by stance hip height 0.225 m: shoulder width 0.054 m, hip_half_width_m 0.027. Feet stand 0.02 m outboard of the hips (foot_lateral_outset_m), as dogs stand slightly splayed; this widens the track to 0.094 m. | string |
 | geometry.body_length_total_m.visual_tuning | true | boolean |
-| geometry.body_length_total_m.value | 0.234 | number |
+| geometry.body_length_total_m.value | 0.28 | number |
 | geometry.front_body_fraction.visual_tuning | true | boolean |
 | geometry.front_body_fraction.value | 0.5 | number |
 | geometry.waist_joint_spacing_m.visual_tuning | true | boolean |
@@ -34,7 +34,7 @@
 | geometry.foot_x_offset_m.visual_tuning | false | boolean |
 | geometry.foot_x_offset_m.value | 0.0 | number |
 | geometry.foot_lateral_outset_m.visual_tuning | false | boolean |
-| geometry.foot_lateral_outset_m.value | 0.0 | number |
+| geometry.foot_lateral_outset_m.value | 0.02 | number |
 | geometry.min_reach_xy_m.visual_tuning | false | boolean |
 | geometry.min_reach_xy_m.value | 0.015 | number |
 | geometry.max_reach_xy_m.visual_tuning | false | boolean |
@@ -139,13 +139,13 @@
 | build.electronics.connectors.placement_m.x | 0.0 | number |
 | build.electronics.connectors.placement_m.y | 0.0 | number |
 | build.electronics.connectors.placement_m.z | 0.205 | number |
-| build.knee_spring.front.stiffness_n_per_m | 1431.1 | number |
+| build.knee_spring.front.stiffness_n_per_m | 1448.5 | number |
 | build.knee_spring.front.equilibrium_deg | 10.0 | number |
 | build.knee_spring.front.offset_m | 0.0 | number |
 | build.knee_spring.front.cam_a_m | 0.02333 | number |
 | build.knee_spring.front.cam_b_m | 0.01167 | number |
 | build.knee_spring.front.cam_phi0_deg | 0.0 | number |
-| build.knee_spring.rear.stiffness_n_per_m | 889.9 | number |
+| build.knee_spring.rear.stiffness_n_per_m | 896.6 | number |
 | build.knee_spring.rear.equilibrium_deg | 20.626 | number |
 | build.knee_spring.rear.offset_m | 0.0 | number |
 | build.knee_spring.rear.cam_a_m | 0.01917 | number |

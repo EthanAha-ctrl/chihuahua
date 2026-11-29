@@ -31,7 +31,7 @@ class MujocoMujocoContactTest(unittest.TestCase):
         )
         return description, catalog
 
-    def build_case(self, out_dir: Path, primitive: str = "stand", frame_count: int = 3):
+    def build_case(self, out_dir: Path, primitive: str = "stand", frame_count: int = 3, swing_leg: str = "front_left"):
         description, catalog = self.load_inputs()
         return mujoco.build_mujoco_case(
             description,
@@ -42,7 +42,7 @@ class MujocoMujocoContactTest(unittest.TestCase):
             duration_s=1.0,
             waist_yaw_deg=0.0,
             waist_pitch_deg=0.0,
-            swing_leg="front_left",
+            swing_leg=swing_leg,
             step_length_m=0.040,
             step_height_m=0.025,
             min_torque_margin=1.0,
@@ -192,11 +192,16 @@ class MujocoMujocoContactTest(unittest.TestCase):
 
     def test_crawl_step_has_unsolved_contact_frames(self):
         with tempfile.TemporaryDirectory() as tmp:
-            case = self.build_case(Path(tmp), primitive="crawl_step", frame_count=5)
-            by_frame = {}
-            for row in case.contact_rows:
-                by_frame.setdefault(row.frame_index, []).append(row.static_solvable)
-            self.assertTrue(any(not all(values) for values in by_frame.values()))
+            # See test_crawl_step_marks_unsupported_frames_unsafe: one of the two swings on the
+            # same side must leave the COM outside the support triangle.
+            unsolved = False
+            for swing_leg in ("front_left", "rear_left"):
+                case = self.build_case(Path(tmp) / swing_leg, primitive="crawl_step", frame_count=5, swing_leg=swing_leg)
+                by_frame = {}
+                for row in case.contact_rows:
+                    by_frame.setdefault(row.frame_index, []).append(row.static_solvable)
+                unsolved = unsolved or any(not all(values) for values in by_frame.values())
+            self.assertTrue(unsolved)
 
 
 if __name__ == "__main__":

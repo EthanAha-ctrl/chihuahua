@@ -98,6 +98,35 @@ class ViewMujocoLauncherTest(unittest.TestCase):
             continuous = catalog.actuators[catalog.actuator_assignments[joint_type]].continuous_torque_nm
             self.assertLess(rms, continuous, name)
 
+    def test_default_launcher_case_draws_every_actuator_envelope(self):
+        case = view_mujoco.build_default_case()
+        model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        catalog = mass_model.load_catalog(
+            mass_model.DEFAULT_MATERIALS_PATH,
+            mass_model.DEFAULT_ACTUATORS_PATH,
+            mass_model.DEFAULT_BATTERIES_PATH,
+            **description.catalog_selection(),
+        )
+        self.assertEqual(model.nu, 21)
+        for index in range(model.nu):
+            joint = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, index).removesuffix("_motor")
+            geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{joint}_envelope")
+            self.assertGreaterEqual(geom, 0, joint)
+            # Visual only: no contact.
+            self.assertEqual(int(model.geom_contype[geom]), 0, joint)
+            self.assertEqual(int(model.geom_conaffinity[geom]), 0, joint)
+            actuator = catalog.actuators[catalog.actuator_assignments[mass_model.joint_type_for_name(joint)]]
+            shape, size = mass_model.actuator_envelope_size(actuator)
+            if shape == "cylinder":
+                self.assertEqual(int(model.geom_type[geom]), int(mujoco.mjtGeom.mjGEOM_CYLINDER), joint)
+                np.testing.assert_allclose(model.geom_size[geom][:2], [size[0] / 2, size[1] / 2], atol=1e-9)
+            else:
+                self.assertEqual(int(model.geom_type[geom]), int(mujoco.mjtGeom.mjGEOM_BOX), joint)
+                np.testing.assert_allclose(model.geom_size[geom], [value / 2 for value in size], atol=1e-9)
+        # The envelopes carry no mass: the bodies keep the mass-model total.
+        self.assertAlmostEqual(float(model.body_mass.sum()), case.ik_case.frames[0].model.total_mass_kg, places=8)
+
     def test_default_launcher_case_carries_knee_spring_parameters(self):
         case = view_mujoco.build_default_case()
         model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))

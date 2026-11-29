@@ -16,7 +16,7 @@ import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 import numpy as np
 import yaml
@@ -502,7 +502,7 @@ def mass_element_body_name(element: basic_motion.MassElement) -> str:
         "neck_yaw_actuator": "neck_yaw_body",
         "neck_link": "neck_pitch_body",
         "neck_pitch_actuator": "neck_pitch_body",
-        "head_claw_actuator": "head_hinge_body",
+        "head_claw_actuator": "waist_pitch_body",
         "upper_claw_jaw": "head_upper_jaw_body",
         "lower_claw_jaw": "head_lower_jaw_body",
     }
@@ -670,6 +670,7 @@ def add_mujoco_assets(root: ET.Element) -> None:
     ET.SubElement(asset, "material", name="structure", rgba="0.58 0.63 0.70 1")
     ET.SubElement(asset, "material", name="foot", rgba="0.95 0.45 0.14 1")
     ET.SubElement(asset, "material", name="payload", rgba="0.98 0.72 0.18 1")
+    ET.SubElement(asset, "material", name="actuator_envelope", rgba="0.20 0.62 0.95 0.55")
     ET.SubElement(asset, "material", name="joint_stub", rgba="0.95 0.33 0.45 1")
     ET.SubElement(asset, "material", name="ground", rgba="0.22 0.24 0.27 1")
 
@@ -976,7 +977,9 @@ def head_chain_body_specs(
                         MujocoBodySpec(
                             name="head_hinge_body",
                             pos_m=np.array(neck_vec, dtype=float),
-                            inertial_body_name="head_hinge_body",
+                            # Fixed to the neck and carries no mass element: the claw actuator
+                            # is in the front trunk (tendon drive).
+                            inertial_body_name=None,
                             geoms=(
                                 MujocoGeomSpec(
                                     name="head_upper_hinge_mount_live",
@@ -1206,6 +1209,7 @@ def exported_joint_specs(case: MujocoCase) -> tuple[MujocoJointSpec, ...]:
 def mujoco_xml_tree(
     case: MujocoCase,
     description: DogDescription,
+    catalog: basic_motion.PhysicalCatalog,
     friction_coeff: float,
     foot_radius_m: float,
 ) -> ET.ElementTree:
@@ -1302,8 +1306,115 @@ def mujoco_xml_tree(
         values = description.build.knee_springs[side]
         ET.SubElement(custom, "numeric", name=f"knee_spring_{side}",
                       data=" ".join(xml_float(float(values[name])) for name in KNEE_SPRING_FIELDS))
+    if case.viewer_safe:
+        add_actuator_envelope_geoms(world, first_model, catalog, body_origins or {})
     add_colocated_joint_contact_excludes(root, world)
     return ET.ElementTree(root)
+
+
+@dataclass(frozen=True)
+class ActuatorEnvelope:
+    """One actuator's outer envelope placed in the export pose (world coordinates)."""
+
+    joint: str
+    body_name: str
+    shape: str
+    size_m: tuple[float, ...]
+    center_m: np.ndarray
+    long_axis: np.ndarray
+    side_axis: np.ndarray
+
+
+def envelope_half_extent_m(shape: str, size_m: tuple[float, ...], across_long_axis: bool) -> float:
+    if shape == "cylinder":
+        return 0.5 * (size_m[0] if across_long_axis else size_m[1])
+    return 0.5 * (max(size_m[1], size_m[2]) if across_long_axis else size_m[0])
+
+
+def actuator_envelopes(
+    model: basic_motion.MassModel,
+    catalog: basic_motion.PhysicalCatalog,
+) -> tuple[ActuatorEnvelope, ...]:
+    """Where each actuator sits. The motor is off the joint axis wherever a tendon can reach:
+
+    - hip pitch: on the hip, axis lateral, hanging outboard of the leg plane;
+    - hip abduction: inside the trunk, lying fore-aft between the hip and the waist, clear
+      of the hip pitch actuator;
+    - knee: on the thigh, lying along it; toe: on the shank, lying along it;
+    - waist yaw / pitch: on their joints; neck yaw: inside the front trunk behind the neck base;
+    - neck pitch: on the neck link;
+    - head claw: tendon-driven, in the front trunk under the neck yaw actuator (the position
+      is the mass model's, so mass and envelope cannot drift apart).
+    """
+    pose, head = model.pose, model.head
+    up = np.array([0.0, 0.0, 1.0])
+    rear_forward = np.array([1.0, 0.0, 0.0])
+    rear_left = np.array([0.0, 1.0, 0.0])
+
+    def spec(joint_type: str) -> tuple[str, tuple[float, ...]]:
+        return basic_motion.actuator_envelope_size(actuator_for_joint_type(catalog, joint_type))
+
+    result: list[ActuatorEnvelope] = []
+
+    def place(joint: str, joint_type: str, body: str, center: np.ndarray, long_axis: np.ndarray, side_axis: np.ndarray) -> None:
+        shape, size = spec(joint_type)
+        result.append(ActuatorEnvelope(joint, body, shape, size, np.array(center, dtype=float),
+                                       normalized(long_axis), normalized(side_axis)))
+
+    place("waist_yaw", "waist_yaw", "robot_free_root", pose.yaw_joint, up, rear_left)
+    place("waist_pitch", "waist_pitch", "waist_yaw_body", pose.pitch_joint, pose.front_left, pose.front_forward)
+    for leg in LEG_ORDER:
+        chain = model.legs[leg]
+        forward, outward, _down = pose.bases[leg]
+        front = leg.startswith("front")
+        trunk_body = "waist_pitch_body" if front else "robot_free_root"
+        toward_waist = -forward if front else forward
+        pitch_shape, pitch_size = spec("hip_pitch")
+        ab_shape, ab_size = spec("hip_ab")
+        place(f"{leg}_hip_pitch", "hip_pitch", f"{leg}_hip_ab_body",
+              chain.hip + outward * envelope_half_extent_m(pitch_shape, pitch_size, False), outward, forward)
+        clearance = envelope_half_extent_m(pitch_shape, pitch_size, True) + envelope_half_extent_m(ab_shape, ab_size, False)
+        place(f"{leg}_hip_ab", "hip_ab", trunk_body, chain.hip + toward_waist * clearance, toward_waist, outward)
+        place(f"{leg}_knee_bend", "knee_bend", f"{leg}_hip_pitch_body",
+              0.5 * (chain.hip + chain.knee), chain.knee - chain.hip, outward)
+        place(f"{leg}_toe_bend", "toe_bend", f"{leg}_knee_body",
+              0.5 * (chain.knee + chain.toe_joint), chain.toe_joint - chain.knee, outward)
+    _neck_shape, neck_size = spec("neck_yaw")
+    place("neck_yaw", "neck_yaw", "waist_pitch_body",
+          head.neck_origin - pose.front_forward * (0.5 * neck_size[0]), pose.front_forward, pose.front_left)
+    place("neck_pitch", "neck_pitch", "neck_pitch_body",
+          0.5 * (head.neck_origin + head.hinge), head.hinge - head.neck_origin, pose.front_left)
+    claw_mass = [element for element in model.elements if element.name == "head_claw_actuator"]
+    if len(claw_mass) != 1:
+        raise ValueError("mass model must contain exactly one head_claw_actuator element")
+    place("head_claw", "head_claw", "waist_pitch_body", claw_mass[0].com_m, pose.front_forward, pose.front_left)
+    return tuple(result)
+
+
+def add_actuator_envelope_geoms(
+    world: ET.Element,
+    model: basic_motion.MassModel,
+    catalog: basic_motion.PhysicalCatalog,
+    body_origins: Mapping[str, np.ndarray],
+) -> None:
+    """Draw the actuator envelopes. They are visual only: no contact, no mass."""
+    bodies = {body.get("name"): body for body in world.iter("body")}
+    for envelope in actuator_envelopes(model, catalog):
+        if envelope.body_name not in bodies or envelope.body_name not in body_origins:
+            raise ValueError(f"actuator envelope {envelope.joint}: body {envelope.body_name!r} is not in the model")
+        local = envelope.center_m - np.array(body_origins[envelope.body_name], dtype=float)
+        common = dict(name=f"{envelope.joint}_envelope", material="actuator_envelope",
+                      contype="0", conaffinity="0", group="2", mass="0")
+        if envelope.shape == "cylinder":
+            half = envelope.long_axis * (0.5 * envelope.size_m[1])
+            ET.SubElement(bodies[envelope.body_name], "geom", type="cylinder",
+                          fromto=xml_vec([*(local - half), *(local + half)]),
+                          size=xml_float(0.5 * envelope.size_m[0]), **common)
+        else:
+            side = normalized(envelope.side_axis - envelope.long_axis * float(envelope.side_axis @ envelope.long_axis))
+            ET.SubElement(bodies[envelope.body_name], "geom", type="box", pos=xml_vec(local),
+                          xyaxes=xml_vec([*envelope.long_axis, *side]),
+                          size=xml_vec([0.5 * value for value in envelope.size_m]), **common)
 
 
 def add_colocated_joint_contact_excludes(root: ET.Element, world: ET.Element) -> None:
@@ -1334,11 +1445,12 @@ def add_colocated_joint_contact_excludes(root: ET.Element, world: ET.Element) ->
 def write_mujoco_xml(
     case: MujocoCase,
     description: DogDescription,
+    catalog: basic_motion.PhysicalCatalog,
     friction_coeff: float,
     foot_radius_m: float,
 ) -> None:
     case.xml_path.parent.mkdir(parents=True, exist_ok=True)
-    tree = mujoco_xml_tree(case, description, friction_coeff, foot_radius_m)
+    tree = mujoco_xml_tree(case, description, catalog, friction_coeff, foot_radius_m)
     ET.indent(tree, space="  ")
     tree.write(case.xml_path, encoding="utf-8", xml_declaration=True)
     text = case.xml_path.read_text(encoding="utf-8")
@@ -1942,7 +2054,7 @@ def build_mujoco_case(
         contact_csv_result=MujocoContactCsvResult(attempted=False, mujoco_available=False, completed=False),
         smoke_result=MujocoSmokeResult(attempted=False, mujoco_available=False, completed=False),
     )
-    write_mujoco_xml(case, description, friction_coeff, DEFAULT_FOOT_RADIUS_M)
+    write_mujoco_xml(case, description, catalog, friction_coeff, DEFAULT_FOOT_RADIUS_M)
     contact_csv_result = write_mujoco_contact_csv(case.xml_path, case.contact_csv_path, mujoco_duration_s)
     write_contact_csv(contact_rows, case.contact_proxy_csv_path)
     write_fem_feedback_csv(contact_rows, case.fem_feedback_csv_path)
