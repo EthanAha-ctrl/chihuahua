@@ -4,12 +4,11 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Iterable
 
 import numpy as np
 from matplotlib import colormaps
@@ -21,6 +20,7 @@ except ModuleNotFoundError as exc:
 
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, load_dog_description
 from src.components.z_common import mass_model as basic_motion
+from src.components.c_fem import opencourant_results as results
 from src.components.c_fem import opencourant_snapshot as fem
 RUN_DIR_DEFAULT = Path("artifacts/fem/snapshot/jump_peak_actuator_torque")
 GROUND_FORCE_COLOR = (255, 184, 103)
@@ -284,7 +284,7 @@ def render_commands(screen: pygame.Surface, commands: list[DrawCommand]) -> None
 
 
 def current_coords_mm(data: FemViewerData, frame_idx: int) -> dict[str, np.ndarray]:
-    return fem.current_coords_mm(data.case, data.displacements, frame_idx)
+    return results.current_coords_mm(data.case.deck, data.displacements, frame_idx)
 
 
 def current_element_strains(data: FemViewerData, coords: dict[str, np.ndarray], frame_idx: int) -> dict[str, float]:
@@ -344,7 +344,7 @@ def make_scene_commands(
         add_grid(commands, state.camera, screen_size, center_m)
 
     for item in data.case.deck.members:
-        color = color_for_strain(strains[fem.beam_element_key(item)], data.strain_norm)
+        color = color_for_strain(strains[results.beam_element_key(item)], data.strain_norm)
         add_element_wire_command(
             commands,
             state.camera,
@@ -500,9 +500,9 @@ def load_viewer_data(args: argparse.Namespace) -> FemViewerData:
             f"result CSV not found: {result_csv}; solve the case with "
             "`uv run python -m src.components.c_fem.opencourant_snapshot --solve`"
         )
-    global_history, displacements, reactions = fem.parse_displacement_history(result_csv, case.deck.node_ids)
-    element_stresses_mpa, element_strains = fem.load_beam_resultant_strains(result_csv, case)
-    metrics = fem.result_metrics(case, displacements, reactions, element_strains)
+    global_history, displacements, reactions = results.parse_displacement_history(result_csv, case.deck.node_ids)
+    element_stresses_mpa, element_strains = results.load_beam_resultant_strains(result_csv, case.deck)
+    metrics = results.result_metrics(displacements, reactions, element_strains)
     ground_forces = tuple(part for part in case.load_parts if part.kind == "contact")
     return FemViewerData(
         case=case,
@@ -513,14 +513,14 @@ def load_viewer_data(args: argparse.Namespace) -> FemViewerData:
         strain_norm=max(float(np.nanmax(metrics["max_abs_strain"])), 1.0e-6),
         element_strains=element_strains,
         element_stresses_mpa=element_stresses_mpa,
-        strain_source=fem.STRAIN_SOURCE,
+        strain_source=results.STRAIN_SOURCE,
         ground_forces=ground_forces,
         force_norm_n=max((float(np.linalg.norm(part.force_n)) for part in ground_forces), default=0.0),
     )
 
 
 def fit_camera_to_case(camera: Camera, data: FemViewerData) -> None:
-    coords = np.array(list(fem.initial_coords_mm(data.case).values()), dtype=float) * 0.001
+    coords = np.array(list(results.initial_coords_mm(data.case.deck).values()), dtype=float) * 0.001
     mins = coords.min(axis=0)
     maxs = coords.max(axis=0)
     center = 0.5 * (mins + maxs)

@@ -8,6 +8,7 @@ import numpy as np
 
 from src.components.z_common import mass_model
 from src.components.b_mujoco_sim import fem_snapshot
+from src.components.c_fem import opencourant_results as results
 from src.components.c_fem import opencourant_snapshot as snapshot_fem
 from src.components.c_fem import opencourant_solver as solver
 
@@ -147,25 +148,63 @@ class SnapshotLoadSetTest(unittest.TestCase):
             snapshot_fem.load_snapshot(Path("/nonexistent/snapshot.json"))
         self.assertIn("src.components.b_mujoco_sim.fem_snapshot", str(raised.exception))
 
-    def test_beam_resultants_convert_to_outer_fiber_stress_and_strain(self):
+    def resultant_csv(self, case, tmp: Path, first_element: dict[str, float]) -> Path:
+        """A one-row time history whose first beam element carries the given section resultants."""
+        first = case.deck.members[0]
+        headers = ["time"]
+        values = ["0"]
+        for item in case.deck.members:
+            for var_idx, name in enumerate(results.BEAM_RESULTANTS, start=1):
+                headers.append(f"{results.TH_BEAM_GROUP} {item.beam_id} var {var_idx}")
+                values.append(f"{first_element.get(name, 0.0) if item is first else 0.0}")
+        path = tmp / "beam_resultants.csv"
+        path.write_text(",".join(headers) + "\n" + ",".join(values) + "\n", encoding="utf-8")
+        return path
+
+    def test_axial_force_and_bending_convert_to_outer_fiber_stress_and_strain(self):
         with tempfile.TemporaryDirectory() as tmp:
             case = self.build(snapshot_fem.CRITERIA[0], Path(tmp))
             first = case.deck.members[0]
-            headers = ["time"]
-            values = ["0"]
-            for item in case.deck.members:
-                for var_idx in range(1, 4):
-                    headers.append(f"{snapshot_fem.TH_BEAM_GROUP} {item.beam_id} var {var_idx}")
-                values.extend([f"{item.area_mm2}", "0", "0"] if item is first else ["0", "0", "0"])
-            csv_path = Path(tmp) / "beam_resultants.csv"
-            csv_path.write_text(",".join(headers) + "\n" + ",".join(values) + "\n", encoding="utf-8")
-
-            stresses_mpa, strains = snapshot_fem.load_beam_resultant_strains(csv_path, case)
-            key = snapshot_fem.beam_element_key(first)
+            key = results.beam_element_key(first)
+            radius = results.element_radius_mm(first)
             # Axial force equal to the area in kN gives 1 kN/mm², which is 1000 MPa.
+            axial = self.resultant_csv(case, Path(tmp), {"F1": first.area_mm2})
+            stresses_mpa, strains = results.load_beam_resultant_strains(axial, case.deck)
             self.assertAlmostEqual(float(stresses_mpa[key][0]), 1000.0, places=6)
             self.assertAlmostEqual(float(strains[key][0]),
                                    1000.0 / (case.deck.material.youngs_modulus_pa * 1.0e-6), places=9)
+            self.assertAlmostEqual(float(results.load_beam_shear_stresses(axial, case.deck)[key][0]), 0.0)
+            # Bending moment I/r gives 1 kN/mm² at the outer fibre; compression adds to it.
+            bent = self.resultant_csv(case, Path(tmp), {"F1": -first.area_mm2, "M2": first.iyy_mm4 / radius})
+            stresses_mpa, _strains = results.load_beam_resultant_strains(bent, case.deck)
+            self.assertAlmostEqual(float(stresses_mpa[key][0]), -2000.0, places=6)
+
+    def test_torsion_and_transverse_shear_convert_to_shear_stress(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = self.build(snapshot_fem.CRITERIA[0], Path(tmp))
+            first = case.deck.members[0]
+            key = results.beam_element_key(first)
+            radius = results.element_radius_mm(first)
+            # Torque J/r gives 1 kN/mm² at the outer fibre; it leaves the normal stress alone.
+            twisted = self.resultant_csv(case, Path(tmp), {"M1": -first.ixx_mm4 / radius})
+            self.assertAlmostEqual(float(results.load_beam_shear_stresses(twisted, case.deck)[key][0]), 1000.0, places=6)
+            stresses_mpa, _strains = results.load_beam_resultant_strains(twisted, case.deck)
+            self.assertAlmostEqual(float(stresses_mpa[key][0]), 0.0)
+            # A solid circle peaks at 4/3 of the mean transverse shear stress.
+            sheared = self.resultant_csv(case, Path(tmp), {"F2": 0.6 * first.area_mm2, "F3": 0.8 * first.area_mm2})
+            self.assertAlmostEqual(float(results.load_beam_shear_stresses(sheared, case.deck)[key][0]),
+                                   4000.0 / 3.0, places=6)
+
+    def test_strength_check_compares_peak_stresses_with_the_material_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = self.build(snapshot_fem.CRITERIA[0], Path(tmp))
+            self.assertEqual(case.strength.material, case.deck.material.name)
+            check = snapshot_fem.strength_check(case, {"a": -27.0, "b": 10.0}, {"a": 1.0, "b": 4.0})
+            self.assertEqual(check["max_normal_stress_element"], "a")
+            self.assertEqual(check["max_shear_stress_element"], "b")
+            self.assertAlmostEqual(check["normal_stress_over_yield_strength"], 27.0 / case.strength.yield_mpa)
+            self.assertAlmostEqual(check["normal_stress_over_ultimate_strength"], 27.0 / case.strength.ultimate_mpa)
+            self.assertAlmostEqual(check["shear_stress_over_shear_strength"], 4.0 / case.strength.shear_mpa)
 
 
 @unittest.skipUnless(
@@ -181,14 +220,18 @@ class SnapshotSolveTest(unittest.TestCase):
                 target_element_length_mm=16.0,
             )
             snapshot_fem.write_case(case)
-            results = snapshot_fem.solve_case(case, None)
-            self.assertTrue(results["settled"])
+            summary = snapshot_fem.solve_case(case, None)
+            self.assertTrue(summary["settled"])
             self.assertTrue((Path(tmp) / snapshot_fem.RESULTS_FILE_NAME).is_file())
-            self.assertGreater(results["max_abs_outer_fiber_stress_mpa"], 1.0)
-            self.assertLess(results["max_displacement_mm"], 20.0)
+            self.assertGreater(summary["max_abs_outer_fiber_stress_mpa"], 1.0)
+            self.assertLess(summary["max_displacement_mm"], 20.0)
+            strength = summary["strength"]
+            self.assertAlmostEqual(strength["max_normal_stress_mpa"], summary["max_abs_outer_fiber_stress_mpa"])
+            self.assertGreater(strength["max_shear_stress_mpa"], 0.0)
+            self.assertLess(strength["normal_stress_over_ultimate_strength"], 1.0)
             # The solver's clamp reaction is what statics says the clamp has to hold.
-            reaction = np.array(results["clamp_reaction"]["force_n"])
-            expected = np.array(results["clamp_reaction"]["expected_force_n"])
+            reaction = np.array(summary["clamp_reaction"]["force_n"])
+            expected = np.array(summary["clamp_reaction"]["expected_force_n"])
             self.assertLess(float(np.linalg.norm(reaction - expected)), 0.02 * float(np.linalg.norm(expected)))
 
 

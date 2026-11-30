@@ -24,30 +24,19 @@ from __future__ import annotations
 import argparse
 import csv
 import dataclasses
-import io
 import json
-import math
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.collections import LineCollection, PatchCollection
-from matplotlib.colors import LinearSegmentedColormap, Normalize
-from matplotlib.cm import ScalarMappable
-from matplotlib.patches import Circle, Polygon
-from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 import numpy as np
 import yaml
-from PIL import Image
 
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, load_dog_description
 from src.components.z_common import mass_model as basic_motion
 from src.components.c_fem import opencourant_deck as beam_deck
+from src.components.c_fem import opencourant_plot as plot
+from src.components.c_fem import opencourant_results as results
 from src.components.c_fem import opencourant_solver as solver
 from src.components.c_fem import rod_model as rods
 
@@ -60,22 +49,9 @@ LOADS_FILE_NAME = "snapshot_nodal_loads.csv"
 RESULTS_FILE_NAME = "opencourant_snapshot_results.yaml"
 CRITERIA = ("peak_actuator_torque", "peak_contact_force")
 CLAMP_NODE = "waist_yaw"
-TH_DISP_GROUP = "rod_motion_displacement"
-TH_REAC_GROUP = "rod_motion_reaction"
-TH_BEAM_GROUP = "rod_beam_section_resultants"
 TH_CLAMP_GROUP = "rod_clamp_reaction"
-RADIOSS_FORCE_UNIT_TO_N = 1000.0
 # Solver units are kg, mm, ms: force in kN, moment in kN·mm (= N·m), acceleration in mm/ms².
-N_TO_SOLVER_FORCE = 1.0 / RADIOSS_FORCE_UNIT_TO_N
-GLOBAL_HISTORY_COLUMNS = {
-    "INTERNAL ENERGY",
-    "KINETIC ENERGY",
-    "EXTERNAL WORK",
-    "PLASTIC WORK",
-    "CONTACT ENERGY",
-    "MASS",
-    "TIME STEP",
-}
+N_TO_SOLVER_FORCE = 1.0 / results.RADIOSS_FORCE_UNIT_TO_N
 DEFAULT_ELEMENT_LENGTH_MM = 8.0
 DEFAULT_RAMP_MS = 10.0
 DEFAULT_DURATION_MS = 60.0
@@ -92,7 +68,6 @@ MEMBER_LENGTH_TOLERANCE_M = 1.0e-6
 MASS_TOLERANCE_KG = 1.0e-9
 # Settled when the peak fibre strain moves less than this over the last tenth of the run.
 SETTLED_RELATIVE_CHANGE = 0.01
-STRAIN_SOURCE = "beam F/M outer-fiber strain"
 
 
 @dataclass(frozen=True)
@@ -128,8 +103,34 @@ class JointCheck:
 
 
 @dataclass(frozen=True)
+class MaterialStrength:
+    """Strengths of the structural material from the material table, in MPa.
+
+    `yield_mpa` is the table's yield_strength_pa (for wood: compression parallel to grain),
+    `ultimate_mpa` its ultimate_strength_pa (for wood: modulus of rupture in bending),
+    `shear_mpa` its shear_strength_pa (for wood: shear parallel to grain).
+    """
+
+    material: str
+    yield_mpa: float
+    ultimate_mpa: float
+    shear_mpa: float
+
+
+def material_strength(catalog: basic_motion.PhysicalCatalog) -> MaterialStrength:
+    material = catalog.materials[catalog.structural_material]
+    label = f"material {material.name}"
+    return MaterialStrength(
+        material=material.name,
+        **{f"{name}_mpa": basic_motion.required_float(material.properties, f"{name}_strength_pa", label) * 1.0e-6
+           for name in ("yield", "ultimate", "shear")},
+    )
+
+
+@dataclass(frozen=True)
 class SnapshotCase:
     deck: beam_deck.BeamDeck
+    strength: MaterialStrength
     snapshot: dict
     snapshot_path: Path
     load_parts: tuple[LoadPart, ...]
@@ -361,7 +362,7 @@ def th_node_card(group_id: int, title: str, var_line: str, node_ids: Iterable[in
 def th_beam_card(group_id: int, title: str, var_line: str, members: Iterable[beam_deck.BeamDeckMember]) -> list[str]:
     lines = [f"/TH/BEAM/{group_id}", sanitize_title(title), var_line]
     for item in members:
-        lines.append(f"{item.beam_id:10d}          {sanitize_title(beam_element_key(item))}")
+        lines.append(f"{item.beam_id:10d}          {sanitize_title(results.beam_element_key(item))}")
     return lines
 
 
@@ -412,9 +413,10 @@ def append_snapshot_cards(case: SnapshotCase) -> None:
             *clamp_card(1, f"clamp_{CLAMP_NODE}", group_ids[CLAMP_NODE]),
             "##",
             "## Time history: displacements, reactions, beam section resultants",
-            *th_node_card(2, TH_DISP_GROUP, "D", node_ids),
-            *th_node_card(3, TH_REAC_GROUP, "REACX     REACY     REACZ", node_ids),
-            *th_beam_card(4, TH_BEAM_GROUP, "F1        M2        M3", case.deck.members),
+            *th_node_card(2, results.TH_DISP_GROUP, "D", node_ids),
+            *th_node_card(3, results.TH_REAC_GROUP, "REACX     REACY     REACZ", node_ids),
+            *th_beam_card(4, results.TH_BEAM_GROUP, "".join(f"{name:<10}" for name in results.BEAM_RESULTANTS).rstrip(),
+                          case.deck.members),
             *th_node_card(5, TH_CLAMP_GROUP, "REACX     REACY     REACZ     REACXX    REACYY    REACZZ",
                           [case.deck.node_ids[CLAMP_NODE]]),
             "/END",
@@ -539,6 +541,7 @@ def build_snapshot_case(
     parts = build_load_parts(deck, snapshot)
     return SnapshotCase(
         deck=deck,
+        strength=material_strength(catalog),
         snapshot=snapshot,
         snapshot_path=snapshot_path,
         load_parts=parts,
@@ -594,721 +597,59 @@ def load_case_from_run_dir(
     )
 
 
+
+
 # -- results -----------------------------------------------------------------------------------
-def read_t01_csv(path: Path) -> tuple[list[str], list[dict[str, str]]]:
-    with path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        rows = list(reader)
-        headers = list(reader.fieldnames or [])
-    if not rows:
-        raise ValueError(f"no rows in {path}")
-    return headers, rows
 
 
-def numeric_column(rows: list[dict[str, str]], name: str, default: float = 0.0) -> np.ndarray:
-    if name not in rows[0]:
-        return np.full(len(rows), default, dtype=float)
-    return np.array([float(row[name]) if row[name] else default for row in rows], dtype=float)
-
-
-def var_number(header: str) -> int:
-    match = re.search(r"var\s+(\d+)", header)
-    return int(match.group(1)) if match else -1
-
-
-def columns_for_node(headers: list[str], group_name: str, node_id: int, expected_count: int) -> list[str]:
-    needle = re.compile(rf"{re.escape(group_name)}\s+{node_id}\s+.*var\s+\d+")
-    cols = [header for header in headers if needle.search(header)]
-    cols.sort(key=var_number)
-    if len(cols) < expected_count:
-        raise ValueError(f"expected {expected_count} {group_name} columns for node {node_id}, found {len(cols)}")
-    return cols[:expected_count]
-
-
-def parse_displacement_history(
-    t01_csv: Path,
-    node_ids: dict[str, int],
-) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], dict[str, np.ndarray]]:
-    headers, rows = read_t01_csv(t01_csv)
-    global_history = {
-        "time": numeric_column(rows, "time"),
-        **{name: numeric_column(rows, name) for name in GLOBAL_HISTORY_COLUMNS},
-    }
-    displacements: dict[str, np.ndarray] = {}
-    reactions: dict[str, np.ndarray] = {}
-    for node_name, node_id in node_ids.items():
-        disp_cols = columns_for_node(headers, TH_DISP_GROUP, node_id, 3)
-        reac_cols = columns_for_node(headers, TH_REAC_GROUP, node_id, 3)
-        displacements[node_name] = np.array([[float(row[col]) for col in disp_cols] for row in rows], dtype=float)
-        reactions[node_name] = np.array([[float(row[col]) for col in reac_cols] for row in rows], dtype=float)
-    return global_history, displacements, reactions
-
-
-def parse_beam_resultant_history(
-    t01_csv: Path,
-    case: SnapshotCase,
-) -> dict[str, dict[str, np.ndarray]]:
-    headers, rows = read_t01_csv(t01_csv)
-    resultants: dict[str, dict[str, np.ndarray]] = {}
-    for item in case.deck.members:
-        cols = columns_for_node(headers, TH_BEAM_GROUP, item.beam_id, 3)
-        resultants[beam_element_key(item)] = {
-            "F1": np.array([float(row[cols[0]]) for row in rows], dtype=float),
-            "M2": np.array([float(row[cols[1]]) for row in rows], dtype=float),
-            "M3": np.array([float(row[cols[2]]) for row in rows], dtype=float),
-        }
-    return resultants
-
-
-def beam_resultant_stress_strain_history(
-    case: SnapshotCase,
-    resultants: dict[str, dict[str, np.ndarray]],
-) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
-    stresses_mpa: dict[str, np.ndarray] = {}
-    strains: dict[str, np.ndarray] = {}
-    for item in case.deck.members:
-        key = beam_element_key(item)
-        if key not in resultants:
-            continue
-        values = resultants[key]
-        radius_mm = element_radius_mm(item)
-        axial_model = values["F1"] / max(item.area_mm2, 1.0e-12)
-        bending_model = radius_mm * np.sqrt(
-            (values["M2"] / max(item.iyy_mm4, 1.0e-12)) ** 2
-            + (values["M3"] / max(item.izz_mm4, 1.0e-12)) ** 2
-        )
-        tensile_model = axial_model + bending_model
-        compression_model = axial_model - bending_model
-        governing_model = np.where(np.abs(tensile_model) >= np.abs(compression_model), tensile_model, compression_model)
-        stress_mpa = governing_model * RADIOSS_FORCE_UNIT_TO_N
-        stresses_mpa[key] = stress_mpa
-        strains[key] = stress_mpa / (case.deck.material.youngs_modulus_pa * 1.0e-6)
-    return stresses_mpa, strains
-
-
-def load_beam_resultant_strains(t01_csv: Path, case: SnapshotCase) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
-    """Per element: outer-fibre stress (MPa) and strain histories from the beam section resultants."""
-    return beam_resultant_stress_strain_history(case, parse_beam_resultant_history(t01_csv, case))
-
-
-def initial_coords_mm(case: SnapshotCase) -> dict[str, np.ndarray]:
-    return {name: np.array(xyz_m, dtype=float) * beam_deck.RADIOSS_LENGTH_SCALE for name, xyz_m in case.deck.node_xyz_m.items()}
-
-
-def beam_element_key(item: beam_deck.BeamDeckMember) -> str:
-    return f"{item.member.name}_elem_{item.beam_id:04d}"
-
-
-def element_radius_mm(item: beam_deck.BeamDeckMember) -> float:
-    return math.sqrt(max(item.area_mm2, 1.0e-12) / math.pi)
-
-
-def absolute_seismic_cmap() -> LinearSegmentedColormap:
-    colors = plt.get_cmap("seismic")(np.linspace(0.5, 1.0, 256))
-    return LinearSegmentedColormap.from_list("absolute_seismic_tension", colors)
-
-
-def current_coords_mm(
-    case: SnapshotCase,
-    displacements: dict[str, np.ndarray],
-    frame_idx: int,
-) -> dict[str, np.ndarray]:
-    initial = initial_coords_mm(case)
-    return {name: xyz + displacements[name][frame_idx] for name, xyz in initial.items()}
-
-
-def result_metrics(
-    case: SnapshotCase,
-    displacements: dict[str, np.ndarray],
-    reactions: dict[str, np.ndarray],
-    element_strains: dict[str, np.ndarray],
-) -> dict[str, np.ndarray]:
-    """Per time-history frame: peak displacement, peak fibre strains and summed node reactions."""
-    _ = case
-    strains = np.array(list(element_strains.values()))
+def strength_check(case: SnapshotCase, normal_mpa: Mapping[str, float], shear_mpa: Mapping[str, float]) -> dict[str, Any]:
+    """Peak section stresses of the settled state against the material strengths."""
+    strength = case.strength
+    normal_element = max(normal_mpa, key=lambda name: abs(normal_mpa[name]))
+    shear_element = max(shear_mpa, key=lambda name: shear_mpa[name])
+    normal, shear = abs(normal_mpa[normal_element]), shear_mpa[shear_element]
     return {
-        "max_disp": np.max([np.linalg.norm(values, axis=1) for values in displacements.values()], axis=0),
-        "max_tension_strain": np.maximum(strains.max(axis=0), 0.0),
-        "max_compression_strain": np.minimum(strains.min(axis=0), 0.0),
-        "max_abs_strain": np.abs(strains).max(axis=0),
-        "reaction_sum": np.sum([np.linalg.norm(values, axis=1) for values in reactions.values()], axis=0),
+        "material": strength.material,
+        "max_normal_stress_mpa": normal,
+        "max_normal_stress_element": normal_element,
+        "yield_strength_mpa": strength.yield_mpa,
+        "normal_stress_over_yield_strength": normal / strength.yield_mpa,
+        "ultimate_strength_mpa": strength.ultimate_mpa,
+        "normal_stress_over_ultimate_strength": normal / strength.ultimate_mpa,
+        "max_shear_stress_mpa": shear,
+        "max_shear_stress_element": shear_element,
+        "shear_strength_mpa": strength.shear_mpa,
+        "shear_stress_over_shear_strength": shear / strength.shear_mpa,
     }
 
 
-def set_equal_3d(ax: Any, coords: np.ndarray) -> None:
-    mins = coords.min(axis=0)
-    maxs = coords.max(axis=0)
-    center = 0.5 * (mins + maxs)
-    span = max(float((maxs - mins).max()), 1.0)
-    radius = 0.58 * span
-    ax.set_xlim(center[0] - radius, center[0] + radius)
-    ax.set_ylim(center[1] - radius, center[1] + radius)
-    ax.set_zlim(max(0.0, center[2] - radius * 0.72), center[2] + radius * 0.84)
-    try:
-        ax.set_box_aspect((1, 1, 0.60), zoom=1.20)
-    except TypeError:
-        ax.set_box_aspect((1, 1, 0.60))
-
-
-def project_point(xyz: np.ndarray, view: str) -> tuple[float, float]:
-    if view == "side":
-        return float(xyz[0]), float(xyz[2])
-    if view == "top":
-        return float(xyz[0]), float(xyz[1])
-    raise ValueError(f"unknown projection view: {view}")
-
-
-def set_equal_2d(ax: Any, points: np.ndarray, view: str) -> None:
-    mins = points.min(axis=0)
-    maxs = points.max(axis=0)
-    center = 0.5 * (mins + maxs)
-    span = max(float((maxs - mins).max()), 1.0)
-    radius = 0.56 * span
-    ax.set_xlim(center[0] - radius, center[0] + radius)
-    ax.set_ylim(center[1] - radius, center[1] + radius)
-    ax.set_aspect("equal", adjustable="box")
-    ax.set_xlabel("x [mm]")
-    ax.set_ylabel("z [mm]" if view == "side" else "y [mm]")
-    ax.grid(color="#d9d9d9", linewidth=0.5, alpha=0.55)
-
-
-def projected_cylinder_patches(
-    start: tuple[float, float],
-    end: tuple[float, float],
-    radius_mm: float,
-) -> tuple[list[Any], list[np.ndarray]]:
-    p0 = np.array(start, dtype=float)
-    p1 = np.array(end, dtype=float)
-    segment = p1 - p0
-    length = float(np.linalg.norm(segment))
-    radius = max(float(radius_mm), 0.25)
-    if length <= 1.0e-9:
-        return [Circle(p0, radius)], []
-
-    normal = np.array([-segment[1], segment[0]], dtype=float) / length
-    corners = np.vstack([p0 + normal * radius, p1 + normal * radius, p1 - normal * radius, p0 - normal * radius])
-    patches = [
-        Polygon(corners, closed=True, joinstyle="miter"),
-        Circle(p0, radius),
-        Circle(p1, radius),
-    ]
-    seams = [
-        np.vstack([p0 - normal * radius, p0 + normal * radius]),
-        np.vstack([p1 - normal * radius, p1 + normal * radius]),
-    ]
-    return patches, seams
-
-
-def add_projected_cylinder_collection(
-    ax: Any,
-    cylinders: list[tuple[tuple[float, float], tuple[float, float], float]],
-    facecolors: list[Any],
-    edgecolor: str,
-    linewidth: float,
-    alpha: float,
-    zorder: int,
-    mesh_lines: bool,
-) -> None:
-    patches: list[Any] = []
-    patch_colors: list[Any] = []
-    seam_segments: list[np.ndarray] = []
-    for (start, end, radius_mm), facecolor in zip(cylinders, facecolors):
-        cylinder_patches, seams = projected_cylinder_patches(start, end, radius_mm)
-        patches.extend(cylinder_patches)
-        patch_colors.extend([facecolor] * len(cylinder_patches))
-        if mesh_lines:
-            seam_segments.extend(seams)
-    if patches:
-        ax.add_collection(
-            PatchCollection(
-                patches,
-                match_original=False,
-                facecolors=patch_colors,
-                edgecolors=edgecolor,
-                linewidths=linewidth,
-                alpha=alpha,
-                zorder=zorder,
-            )
-        )
-    if mesh_lines and seam_segments:
-        ax.add_collection(
-            LineCollection(
-                seam_segments,
-                colors=edgecolor,
-                linewidths=max(0.28, linewidth * 0.85),
-                alpha=min(1.0, alpha + 0.08),
-                zorder=zorder + 0.04,
-            )
-        )
-
-
-def cylinder_frame_3d(start: np.ndarray, end: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    axis = end - start
-    length = float(np.linalg.norm(axis))
-    if length <= 1.0e-9:
-        return None
-    axis = axis / length
-    reference = np.array([0.0, 0.0, 1.0], dtype=float)
-    if abs(float(np.dot(axis, reference))) > 0.90:
-        reference = np.array([0.0, 1.0, 0.0], dtype=float)
-    normal_a = np.cross(axis, reference)
-    normal_a_norm = float(np.linalg.norm(normal_a))
-    if normal_a_norm <= 1.0e-9:
-        return None
-    normal_a = normal_a / normal_a_norm
-    normal_b = np.cross(axis, normal_a)
-    return axis, normal_a, normal_b
-
-
-def cylinder_mesh_3d(
-    start: np.ndarray,
-    end: np.ndarray,
-    radius_mm: float,
-    sides: int = 10,
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
-    frame = cylinder_frame_3d(start, end)
-    radius = max(float(radius_mm), 0.25)
-    if frame is None:
-        return [], []
-    _axis, normal_a, normal_b = frame
-    angles = np.linspace(0.0, 2.0 * math.pi, max(6, sides), endpoint=False)
-    ring_start = np.array([start + radius * (math.cos(angle) * normal_a + math.sin(angle) * normal_b) for angle in angles])
-    ring_end = np.array([end + radius * (math.cos(angle) * normal_a + math.sin(angle) * normal_b) for angle in angles])
-
-    faces: list[np.ndarray] = []
-    seams: list[np.ndarray] = []
-    side_count = len(angles)
-    for idx in range(side_count):
-        nxt = (idx + 1) % side_count
-        faces.append(np.vstack([ring_start[idx], ring_start[nxt], ring_end[nxt], ring_end[idx]]))
-        seams.append(np.vstack([ring_start[idx], ring_start[nxt]]))
-        seams.append(np.vstack([ring_end[idx], ring_end[nxt]]))
-    faces.append(ring_start[::-1])
-    faces.append(ring_end)
-    return faces, seams
-
-
-def add_cylinder_mesh_3d_collection(
-    ax: Any,
-    cylinders: list[tuple[np.ndarray, np.ndarray, float]],
-    facecolors: list[Any],
-    edgecolor: str,
-    linewidth: float,
-    alpha: float,
-    zorder: int,
-    sides: int = 10,
-) -> None:
-    faces: list[np.ndarray] = []
-    colors: list[Any] = []
-    seams: list[np.ndarray] = []
-    for (start, end, radius_mm), color in zip(cylinders, facecolors):
-        item_faces, item_seams = cylinder_mesh_3d(start, end, radius_mm, sides=sides)
-        faces.extend(item_faces)
-        colors.extend([color] * len(item_faces))
-        seams.extend(item_seams)
-    if faces:
-        poly = Poly3DCollection(
-            faces,
-            facecolors=colors,
-            edgecolors=edgecolor,
-            linewidths=linewidth,
-            alpha=alpha,
-            zorder=zorder,
-        )
-        poly.set_zsort("average")
-        ax.add_collection3d(poly)
-    if seams:
-        ax.add_collection3d(
-            Line3DCollection(
-                seams,
-                colors=edgecolor,
-                linewidths=max(0.18, linewidth * 0.72),
-                alpha=min(1.0, alpha + 0.08),
-                zorder=zorder + 1,
-            )
-        )
-
-
-def frame_element_strains(
-    case: SnapshotCase,
-    coords_mm: dict[str, np.ndarray],
-    frame_idx: int,
-    element_strains: dict[str, np.ndarray],
-) -> dict[str, float]:
-    _ = case, coords_mm
-    return {name: float(values[frame_idx]) for name, values in element_strains.items()}
-
-
-def draw_tension_3d(
-    ax: Any,
-    case: SnapshotCase,
-    displacements: dict[str, np.ndarray],
-    frame_idx: int,
-    strain_norm: float,
-    element_strains: dict[str, np.ndarray] | None = None,
-) -> tuple[str, float]:
-    initial = initial_coords_mm(case)
-    coords = current_coords_mm(case, displacements, frame_idx)
-    strains = frame_element_strains(case, coords, frame_idx, element_strains)
-    hottest_name = max(strains, key=lambda name: abs(strains[name]))
-    hottest_strain = strains[hottest_name]
-    cmap = absolute_seismic_cmap()
-    norm = Normalize(vmin=0.0, vmax=strain_norm)
-
-    cylinders: list[tuple[np.ndarray, np.ndarray, float]] = []
-    colors: list[Any] = []
+def by_member(case: SnapshotCase, element_values: Mapping[str, float]) -> dict[str, float]:
+    """Largest magnitude per rod member of a per-element quantity, largest member first."""
+    values: dict[str, float] = {}
     for item in case.deck.members:
-        cylinders.append((coords[item.node_a_name], coords[item.node_b_name], element_radius_mm(item)))
-        colors.append(cmap(norm(abs(strains[beam_element_key(item)]))))
-    add_cylinder_mesh_3d_collection(
-        ax,
-        cylinders,
-        colors,
-        edgecolor="#172033",
-        linewidth=0.18,
-        alpha=0.96,
-        zorder=4,
-        sides=10,
-    )
-
-    solver_points = np.array([coords[name] for name in case.deck.node_ids], dtype=float)
-    ax.scatter(
-        solver_points[:, 0],
-        solver_points[:, 1],
-        solver_points[:, 2],
-        s=4.0,
-        c="#111827",
-        alpha=0.42,
-        depthshade=False,
-        zorder=6,
-    )
-    joint_points = np.array([coords[node.name] for node in case.deck.rod_model.nodes], dtype=float)
-    ax.scatter(
-        joint_points[:, 0],
-        joint_points[:, 1],
-        joint_points[:, 2],
-        s=24,
-        c="#f8fafc",
-        edgecolors="#111827",
-        linewidths=0.65,
-        alpha=0.96,
-        depthshade=False,
-        zorder=7,
-    )
-    contact_points = np.array([coords[node.name] for node in case.deck.rod_model.nodes if node.contact_candidate], dtype=float)
-    if len(contact_points):
-        ax.scatter(
-            contact_points[:, 0],
-            contact_points[:, 1],
-            contact_points[:, 2],
-            s=64,
-            marker="v",
-            c="none",
-            edgecolors="#f97316",
-            linewidths=1.25,
-            depthshade=False,
-            zorder=8,
-        )
-
-    all_coords = np.vstack([np.array(list(initial.values()), dtype=float), solver_points])
-    set_equal_3d(ax, all_coords)
-    ax.view_init(elev=28.0, azim=-42.0)
-    ax.set_xlabel("x [mm]")
-    ax.set_ylabel("y [mm]")
-    ax.set_zlabel("z [mm]")
-    ax.grid(color="#d9d9d9", linewidth=0.45, alpha=0.35)
-    try:
-        ax.xaxis.pane.set_facecolor((0.98, 0.98, 0.96, 0.22))
-        ax.yaxis.pane.set_facecolor((0.98, 0.98, 0.96, 0.22))
-        ax.zaxis.pane.set_facecolor((0.98, 0.98, 0.96, 0.22))
-    except AttributeError:
-        pass
-    return hottest_name, hottest_strain
-
-
-def draw_tension_projection(
-    ax: Any,
-    case: SnapshotCase,
-    displacements: dict[str, np.ndarray],
-    frame_idx: int,
-    view: str,
-    strain_norm: float,
-    element_strains: dict[str, np.ndarray] | None = None,
-) -> tuple[str, float]:
-    initial = initial_coords_mm(case)
-    coords = current_coords_mm(case, displacements, frame_idx)
-    strains = frame_element_strains(case, coords, frame_idx, element_strains)
-    hottest_name = max(strains, key=lambda name: abs(strains[name]))
-    hottest_strain = strains[hottest_name]
-    cmap = absolute_seismic_cmap()
-    norm = Normalize(vmin=0.0, vmax=strain_norm)
-
-    initial_cylinders = [
-        (
-            project_point(initial[item.node_a_name], view),
-            project_point(initial[item.node_b_name], view),
-            element_radius_mm(item),
-        )
-        for item in case.deck.members
-    ]
-    add_projected_cylinder_collection(
-        ax,
-        initial_cylinders,
-        ["#d7dce3"] * len(initial_cylinders),
-        edgecolor="#aeb7c2",
-        linewidth=0.36,
-        alpha=0.20,
-        zorder=1,
-        mesh_lines=False,
-    )
-
-    deformed_cylinders: list[tuple[tuple[float, float], tuple[float, float], float]] = []
-    deformed_colors: list[Any] = []
-    for item in case.deck.members:
-        a = project_point(coords[item.node_a_name], view)
-        b = project_point(coords[item.node_b_name], view)
-        strain = strains[beam_element_key(item)]
-        deformed_cylinders.append((a, b, element_radius_mm(item)))
-        deformed_colors.append(cmap(norm(abs(strain))))
-    add_projected_cylinder_collection(
-        ax,
-        deformed_cylinders,
-        deformed_colors,
-        edgecolor="#1f2937",
-        linewidth=0.52,
-        alpha=0.96,
-        zorder=4,
-        mesh_lines=True,
-    )
-
-    node_points = np.array([project_point(coords[name], view) for name in case.deck.node_ids], dtype=float)
-    ax.scatter(node_points[:, 0], node_points[:, 1], s=5.2, c="#111827", alpha=0.55, zorder=5)
-    joint_points = np.array(
-        [project_point(coords[node.name], view) for node in case.deck.rod_model.nodes],
-        dtype=float,
-    )
-    ax.scatter(
-        joint_points[:, 0],
-        joint_points[:, 1],
-        s=18,
-        c="#f8fafc",
-        edgecolors="#111827",
-        linewidths=0.55,
-        alpha=0.95,
-        zorder=6,
-    )
-    contact_points = np.array(
-        [project_point(coords[node.name], view) for node in case.deck.rod_model.nodes if node.contact_candidate],
-        dtype=float,
-    )
-    if len(contact_points):
-        ax.scatter(
-            contact_points[:, 0],
-            contact_points[:, 1],
-            s=58,
-            marker="v",
-            c="none",
-            edgecolors="#f97316",
-            linewidths=1.2,
-            zorder=7,
-        )
-
-    all_points = np.vstack(
-        [
-            np.array([project_point(xyz, view) for xyz in initial.values()], dtype=float),
-            node_points,
-        ]
-    )
-    set_equal_2d(ax, all_points, view)
-    ax.set_title("side tension/bend map x-z" if view == "side" else "top tension/bend map x-y", fontsize=11)
-    return hottest_name, hottest_strain
-
-
-def add_seismic_strain_colorbar(fig: Any, strain_norm: float, rect: tuple[float, float, float, float]) -> None:
-    cmap = absolute_seismic_cmap()
-    norm = Normalize(vmin=0.0, vmax=strain_norm)
-    cax = fig.add_axes(rect)
-    colorbar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=cax, orientation="horizontal")
-    colorbar.set_label("absolute outer-fiber strain | white=0, red=tension/load hot", fontsize=8.5)
-    colorbar.set_ticks([0.0, strain_norm])
-    colorbar.ax.set_xticklabels(["0", f"{strain_norm:.1e}"])
-    colorbar.ax.tick_params(labelsize=7.5, pad=1)
-
-
-def render_result_frame(
-    case: SnapshotCase,
-    global_history: dict[str, np.ndarray],
-    displacements: dict[str, np.ndarray],
-    reactions: dict[str, np.ndarray],
-    metrics: dict[str, np.ndarray],
-    frame_idx: int,
-    strain_norm: float,
-    element_strains: dict[str, np.ndarray] | None = None,
-    strain_source: str = STRAIN_SOURCE,
-) -> Image.Image:
-    time = global_history["time"]
-    max_disp = metrics["max_disp"]
-
-    fig = plt.figure(figsize=(12.8, 7.2), dpi=110)
-    fig.patch.set_facecolor("#fbfbf8")
-    gs = fig.add_gridspec(1, 2, wspace=0.18, left=0.06, right=0.98, top=0.87, bottom=0.10)
-    ax_side = fig.add_subplot(gs[0, 0])
-    ax_top = fig.add_subplot(gs[0, 1])
-
-    hot_side, hot_side_strain = draw_tension_projection(
-        ax_side, case, displacements, frame_idx, "side", strain_norm, element_strains
-    )
-    hot_top, hot_top_strain = draw_tension_projection(
-        ax_top, case, displacements, frame_idx, "top", strain_norm, element_strains
-    )
-    _hot_name, hot_strain = (
-        (hot_side, hot_side_strain) if abs(hot_side_strain) >= abs(hot_top_strain) else (hot_top, hot_top_strain)
-    )
-
-    fig.suptitle(
-        "OpenCourant snapshot static load case | "
-        f"t={time[frame_idx]:.3f} ms | max disp={max_disp[frame_idx]:.2f} mm | "
-        f"max |fiber strain|={abs(hot_strain):.3e} | {strain_source}",
-        fontsize=12.5,
-        y=0.965,
-    )
-    add_seismic_strain_colorbar(fig, strain_norm, (0.34, 0.035, 0.32, 0.018))
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.12)
-    plt.close(fig)
-    buffer.seek(0)
-    return Image.open(buffer).convert("RGB")
-
-
-def make_result_gif(case: SnapshotCase, t01_csv: Path, frames: int, duration_ms: int) -> None:
-    global_history, displacements, reactions = parse_displacement_history(t01_csv, case.deck.node_ids)
-    _beam_stresses_mpa, element_strains = load_beam_resultant_strains(t01_csv, case)
-    metrics = result_metrics(case, displacements, reactions, element_strains)
-    strain_norm = max(float(np.nanmax(metrics["max_abs_strain"])), 1.0e-6)
-    sample_idx = np.linspace(0, len(global_history["time"]) - 1, max(1, frames)).round().astype(int)
-    images = [
-        render_result_frame(
-            case,
-            global_history,
-            displacements,
-            reactions,
-            metrics,
-            int(idx),
-            strain_norm,
-            element_strains,
-            STRAIN_SOURCE,
-        )
-        for idx in sample_idx
-    ]
-    poster_idx = len(global_history["time"]) - 1  # the settled state
-    poster = render_result_frame(
-        case,
-        global_history,
-        displacements,
-        reactions,
-        metrics,
-        poster_idx,
-        strain_norm,
-        element_strains,
-        STRAIN_SOURCE,
-    )
-    case.result_gif_path.parent.mkdir(parents=True, exist_ok=True)
-    poster.save(case.result_poster_path)
-    images[0].save(case.result_gif_path, save_all=True, append_images=images[1:], duration=max(20, duration_ms), loop=0)
-
-
-def render_result_3d_frame(
-    case: SnapshotCase,
-    global_history: dict[str, np.ndarray],
-    displacements: dict[str, np.ndarray],
-    reactions: dict[str, np.ndarray],
-    metrics: dict[str, np.ndarray],
-    frame_idx: int,
-    strain_norm: float,
-    element_strains: dict[str, np.ndarray] | None = None,
-    strain_source: str = STRAIN_SOURCE,
-) -> Image.Image:
-    _ = reactions
-    time = global_history["time"]
-    max_disp = metrics["max_disp"]
-
-    fig = plt.figure(figsize=(12.8, 7.2), dpi=110)
-    fig.patch.set_facecolor("#fbfbf8")
-    ax = fig.add_subplot(111, projection="3d")
-    _hot_name, hot_strain = draw_tension_3d(ax, case, displacements, frame_idx, strain_norm, element_strains)
-    fig.suptitle(
-        "OpenCourant snapshot static load case, 3D | "
-        f"t={time[frame_idx]:.3f} ms | max disp={max_disp[frame_idx]:.2f} mm | "
-        f"max |fiber strain|={abs(hot_strain):.3e} | {strain_source}",
-        fontsize=12.5,
-        y=0.965,
-    )
-    fig.subplots_adjust(left=0.02, right=0.98, top=0.92, bottom=0.14)
-    add_seismic_strain_colorbar(fig, strain_norm, (0.34, 0.045, 0.32, 0.018))
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.10)
-    plt.close(fig)
-    buffer.seek(0)
-    return Image.open(buffer).convert("RGB")
-
-
-def make_result_3d_gif(case: SnapshotCase, t01_csv: Path, frames: int, duration_ms: int) -> None:
-    global_history, displacements, reactions = parse_displacement_history(t01_csv, case.deck.node_ids)
-    _beam_stresses_mpa, element_strains = load_beam_resultant_strains(t01_csv, case)
-    metrics = result_metrics(case, displacements, reactions, element_strains)
-    strain_norm = max(float(np.nanmax(metrics["max_abs_strain"])), 1.0e-6)
-    sample_idx = np.linspace(0, len(global_history["time"]) - 1, max(1, frames)).round().astype(int)
-    images = [
-        render_result_3d_frame(
-            case,
-            global_history,
-            displacements,
-            reactions,
-            metrics,
-            int(idx),
-            strain_norm,
-            element_strains,
-            STRAIN_SOURCE,
-        )
-        for idx in sample_idx
-    ]
-    poster_idx = len(global_history["time"]) - 1  # the settled state
-    poster = render_result_3d_frame(
-        case,
-        global_history,
-        displacements,
-        reactions,
-        metrics,
-        poster_idx,
-        strain_norm,
-        element_strains,
-        STRAIN_SOURCE,
-    )
-    case.result_3d_gif_path.parent.mkdir(parents=True, exist_ok=True)
-    poster.save(case.result_3d_poster_path)
-    images[0].save(case.result_3d_gif_path, save_all=True, append_images=images[1:], duration=max(20, duration_ms), loop=0)
-
-
+        value = abs(element_values[results.beam_element_key(item)])
+        values[item.member.name] = max(values.get(item.member.name, 0.0), value)
+    return dict(sorted(values.items(), key=lambda item: -item[1]))
 
 
 def summarize_results(case: SnapshotCase, t01_csv: Path) -> dict[str, Any]:
     """The settled state of a solved case: stresses, displacements, clamp reaction, convergence."""
-    global_history, displacements, _reactions = parse_displacement_history(t01_csv, case.deck.node_ids)
-    stresses_mpa, strains = load_beam_resultant_strains(t01_csv, case)
+    global_history, displacements, _reactions = results.parse_displacement_history(t01_csv, case.deck.node_ids)
+    resultants = results.parse_beam_resultant_history(t01_csv, case.deck)
+    stresses_mpa = results.normal_stress_history(case.deck, resultants)
+    shear_mpa = results.shear_stress_history(case.deck, resultants)
+    youngs_mpa = case.deck.material.youngs_modulus_pa * 1.0e-6
     time_ms = global_history["time"]
-    peak_strain = np.abs(np.array(list(strains.values()))).max(axis=0)
+    peak_strain = np.abs(np.array(list(stresses_mpa.values()))).max(axis=0) / youngs_mpa
     tail = time_ms >= 0.9 * time_ms[-1]
     settled_change = float(np.abs(peak_strain[tail] - peak_strain[-1]).max() / max(peak_strain[-1], 1.0e-30))
 
     final_stress = {name: float(values[-1]) for name, values in stresses_mpa.items()}
+    final_shear = {name: float(values[-1]) for name, values in shear_mpa.items()}
     hottest = max(final_stress, key=lambda name: abs(final_stress[name]))
-    by_member: dict[str, float] = {}
-    for item in case.deck.members:
-        stress = abs(final_stress[beam_element_key(item)])
-        by_member[item.member.name] = max(by_member.get(item.member.name, 0.0), stress)
 
-    headers, rows = read_t01_csv(t01_csv)
-    clamp_columns = columns_for_node(headers, TH_CLAMP_GROUP, case.deck.node_ids[CLAMP_NODE], 6)
+    headers, rows = results.read_t01_csv(t01_csv)
+    clamp_columns = results.columns_for_node(headers, TH_CLAMP_GROUP, case.deck.node_ids[CLAMP_NODE], 6)
     # The solver's REAC history is the time integral of the reaction; its slope over the settled
     # tail is the reaction itself, in solver units (kN, kN·mm).
     clamp_history = np.array([[float(row[column]) for column in clamp_columns] for row in rows])[tail]
@@ -1325,12 +666,13 @@ def summarize_results(case: SnapshotCase, t01_csv: Path) -> dict[str, Any]:
             global_history["KINETIC ENERGY"][-1] / max(global_history["INTERNAL ENERGY"][-1], 1.0e-30)),
         "max_displacement_mm": float(max(np.linalg.norm(values[-1]) for values in displacements.values())),
         "max_abs_outer_fiber_stress_mpa": abs(final_stress[hottest]),
-        "max_abs_outer_fiber_strain": abs(float(strains[hottest][-1])),
+        "max_abs_outer_fiber_strain": abs(final_stress[hottest]) / youngs_mpa,
         "hottest_element": hottest,
-        "max_abs_outer_fiber_stress_by_member_mpa": dict(
-            sorted(by_member.items(), key=lambda item: -item[1])),
+        "strength": strength_check(case, final_stress, final_shear),
+        "max_abs_outer_fiber_stress_by_member_mpa": by_member(case, final_stress),
+        "max_shear_stress_by_member_mpa": by_member(case, final_shear),
         "clamp_reaction": {
-            "force_n": [float(v) for v in clamp[:3] * RADIOSS_FORCE_UNIT_TO_N],
+            "force_n": [float(v) for v in clamp[:3] * results.RADIOSS_FORCE_UNIT_TO_N],
             "moment_nm": [float(v) for v in clamp[3:]],
             # Statics in the snapshot pose: minus the resultant of the loads on the other nodes.
             "expected_force_n": [float(v) for v in -held_force],
@@ -1342,9 +684,9 @@ def summarize_results(case: SnapshotCase, t01_csv: Path) -> dict[str, Any]:
 def solve_case(case: SnapshotCase, opencourant_path: Path | None) -> dict[str, Any]:
     """Run OpenCourant on a written case and write its settled-state results."""
     solved = solver.solve(case.deck.starter_path.parent, case.deck.run_name, opencourant_path)
-    results = {"engine_cycles": solved.engine_cycles, **summarize_results(case, solved.result_csv)}
-    case.results_path.write_text(yaml.safe_dump(results, sort_keys=False), encoding="utf-8")
-    return results
+    summary = {"engine_cycles": solved.engine_cycles, **summarize_results(case, solved.result_csv)}
+    case.results_path.write_text(yaml.safe_dump(summary, sort_keys=False), encoding="utf-8")
+    return summary
 
 
 def print_case(case: SnapshotCase) -> None:
@@ -1365,16 +707,22 @@ def print_case(case: SnapshotCase) -> None:
           f"MuJoCo {worst.mujoco_nm:.3f} N·m, FEM load set {worst.load_set_nm:.3f} N·m")
 
 
-def print_results(results: Mapping[str, Any]) -> None:
-    print(f"OpenCourant: NORMAL TERMINATION, {results['engine_cycles']} cycles")
-    print(f"max outer-fiber stress: {results['max_abs_outer_fiber_stress_mpa']:.4g} MPa "
-          f"at {results['hottest_element']}; max displacement {results['max_displacement_mm']:.4g} mm")
-    clamp = results["clamp_reaction"]
+def print_results(summary: Mapping[str, Any]) -> None:
+    strength = summary["strength"]
+    print(f"OpenCourant: NORMAL TERMINATION, {summary['engine_cycles']} cycles")
+    print(f"max displacement: {summary['max_displacement_mm']:.4g} mm")
+    print(f"max normal stress: {strength['max_normal_stress_mpa']:.4g} MPa at {strength['max_normal_stress_element']} "
+          f"= {strength['normal_stress_over_yield_strength']:.2f} of yield strength {strength['yield_strength_mpa']:.4g} MPa, "
+          f"{strength['normal_stress_over_ultimate_strength']:.2f} of ultimate strength "
+          f"{strength['ultimate_strength_mpa']:.4g} MPa ({strength['material']})")
+    print(f"max shear stress: {strength['max_shear_stress_mpa']:.4g} MPa at {strength['max_shear_stress_element']} "
+          f"= {strength['shear_stress_over_shear_strength']:.2f} of shear strength {strength['shear_strength_mpa']:.4g} MPa")
+    clamp = summary["clamp_reaction"]
     print(f"clamp reaction: {np.linalg.norm(clamp['force_n']):.3g} N, {np.linalg.norm(clamp['moment_nm']):.3g} N·m "
           f"(expected {np.linalg.norm(clamp['expected_force_n']):.3g} N, "
           f"{np.linalg.norm(clamp['expected_moment_nm']):.3g} N·m)")
     print(f"peak strain change over the last tenth of the run: "
-          f"{100 * results['peak_strain_change_over_last_tenth']:.3g}%")
+          f"{100 * summary['peak_strain_change_over_last_tenth']:.3g}%")
 
 
 def load_inputs(args: argparse.Namespace) -> tuple[Any, basic_motion.PhysicalCatalog]:
@@ -1453,16 +801,18 @@ def main(argv: Iterable[str] | None = None) -> int:
         if not args.solve:
             print("deck written; rerun with --solve to run OpenCourant")
             continue
-        results = solve_case(case, opencourant_path)
-        print_results(results)
+        summary = solve_case(case, opencourant_path)
+        print_results(summary)
         result_csv = out_dir / f"{args.run_name}T01.csv"
         if args.result_view in {"map", "both"}:
-            make_result_gif(case, result_csv, frames=args.result_frames, duration_ms=args.result_duration_ms)
+            plot.make_result_gif(case.deck, result_csv, case.result_gif_path, case.result_poster_path,
+                                 frames=args.result_frames, duration_ms=args.result_duration_ms)
             print(f"result poster: {case.result_poster_path}")
         if args.result_view in {"3d", "both"}:
-            make_result_3d_gif(case, result_csv, frames=args.result_frames, duration_ms=args.result_duration_ms)
+            plot.make_result_3d_gif(case.deck, result_csv, case.result_3d_gif_path, case.result_3d_poster_path,
+                                    frames=args.result_frames, duration_ms=args.result_duration_ms)
             print(f"result 3d poster: {case.result_3d_poster_path}")
-        if not results["settled"]:
+        if not summary["settled"]:
             unsettled.append(out_dir)
     if unsettled:
         raise RuntimeError(

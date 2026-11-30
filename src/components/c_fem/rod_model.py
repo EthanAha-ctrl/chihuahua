@@ -13,7 +13,6 @@ import csv
 import io
 import math
 from collections import deque
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -26,15 +25,10 @@ import yaml
 from PIL import Image
 
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, DogDescription, JointRange, load_dog_description
-from src.components.z_common.endpoint_geometry import LEG_ORDER
 from src.components.z_common import mass_model as basic_motion
 from src.components.z_common.rod_graph import (
-    LumpedMass,
-    RodMember,
     RodModel,
-    RodNode,
     build_whole_body_rod_model,
-    structural_source_to_member_name,
 )
 
 DEFAULT_CASE_NAME = "fem_viewer_rods"
