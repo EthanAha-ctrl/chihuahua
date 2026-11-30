@@ -42,6 +42,24 @@ INTERPET_NAMES = (
     "L_F_Elbow", "R_F_Elbow", "L_B_Elbow", "R_B_Elbow", "L_F_Paw",
     "R_F_Paw", "L_B_Paw", "R_B_Paw",
 )
+# DogML's dog side is the MANN skeleton in another joint order. The order below follows the
+# kinematic chains of the dataset's vis.py, matched to the BVH joints by segment length: tail,
+# the two hind legs, spine, then the two fore legs hanging from the neck joint. read_dogml
+# checks the lengths of the hind and fore leg segments against it.
+DOGML_DOG_NAMES = (
+    "Hips", "Tail", "Tail1", "Tail1Site",
+    "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftFootSite",
+    "RightUpLeg", "RightLeg", "RightFoot", "RightFootSite",
+    "Spine", "Spine1",
+    "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "LeftHandSite",
+    "RightShoulder", "RightArm", "RightForeArm", "RightHand", "RightHandSite",
+    "Neck", "Head", "HeadSite",
+)
+# Segment lengths of the MANN skeleton in metres: thigh, shank, hind foot; upper arm, forearm, fore foot.
+DOGML_DOG_SEGMENTS = (
+    ("LeftUpLeg", "LeftLeg", 0.160), ("LeftLeg", "LeftFoot", 0.180), ("LeftFoot", "LeftFootSite", 0.108),
+    ("LeftArm", "LeftForeArm", 0.152), ("LeftForeArm", "LeftHand", 0.178), ("LeftHand", "LeftHandSite", 0.072),
+)
 INTERPET_PARENTS = (None, 0, 0, 1, 2, 0, 7, 5, 5, 5, 6, 6, 8, 9, 10, 11, 12, 13, 14, 15)
 
 
@@ -58,6 +76,8 @@ class MotionClip:
     confidence: np.ndarray | None = None
     frame_times: np.ndarray | None = None
     edge_colors: tuple | None = None
+    # One name per joint, in the order of `xyz`; None where the source defines no names.
+    names: tuple | None = None
 
 
 def read_bvh(path):
@@ -76,6 +96,7 @@ def read_bvh(path):
                     if parent is not None),
         fps=float(motion.Framerate), follow_joint=roots[0],
         follow_label=motion.Hierarchy.BoneNames[roots[0]], up_axis=1,
+        names=tuple(motion.Hierarchy.BoneNames),
     )
 
 
@@ -109,10 +130,19 @@ def read_dogml(path, mode):
     xyz = tools.recover_from_ric(data, joint_count)
     chains = tools.kinematic_chain_dog if mode == "dog" else tools.kinematic_chain_robot
     fps = inspect.signature(tools.plot_3d_keypoints).parameters["fps"].default
+    names = None
+    if mode == "dog":
+        names = DOGML_DOG_NAMES
+        for first, second, expected in DOGML_DOG_SEGMENTS:
+            length = np.median(np.linalg.norm(xyz[:, names.index(first)] - xyz[:, names.index(second)], axis=1))
+            if abs(length - expected) > 0.002:
+                raise ValueError(f"DogML joint order differs from the expected one: {first}-{second} "
+                                 f"is {length:.3f} m, expected {expected:.3f} m ({path})")
     return MotionClip(
         name=path.name, dataset=f"DogML / {mode}", xyz=xyz,
         edges=tuple((a, b) for chain in chains for a, b in zip(chain, chain[1:])),
         fps=float(fps), follow_joint=0, follow_label="root (joint 0)", up_axis=1,
+        names=names,
     )
 
 
@@ -147,6 +177,7 @@ def read_interpet(path):
         edges=edges, fps=float(1.0 / np.median(np.diff(frame_times))),
         follow_joint=7, follow_label=INTERPET_NAMES[7], up_axis=2,
         confidence=data[..., 3], frame_times=frame_times, edge_colors=edge_colors,
+        names=INTERPET_NAMES,
     )
 
 
