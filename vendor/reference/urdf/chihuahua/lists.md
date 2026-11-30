@@ -156,13 +156,13 @@
 | build.electronics.connectors.placement_m.x | 0.0 | number |
 | build.electronics.connectors.placement_m.y | 0.0 | number |
 | build.electronics.connectors.placement_m.z | 0.205 | number |
-| build.knee_spring.front.stiffness_n_per_m | 1764.7 | number |
+| build.knee_spring.front.stiffness_n_per_m | 1704.7 | number |
 | build.knee_spring.front.equilibrium_deg | 10.0 | number |
 | build.knee_spring.front.offset_m | 0.0 | number |
 | build.knee_spring.front.cam_a_m | 0.02333 | number |
 | build.knee_spring.front.cam_b_m | 0.01167 | number |
 | build.knee_spring.front.cam_phi0_deg | 0.0 | number |
-| build.knee_spring.rear.stiffness_n_per_m | 1398.9 | number |
+| build.knee_spring.rear.stiffness_n_per_m | 1359.2 | number |
 | build.knee_spring.rear.equilibrium_deg | 20.626 | number |
 | build.knee_spring.rear.offset_m | 0.0 | number |
 | build.knee_spring.rear.cam_a_m | 0.01917 | number |
