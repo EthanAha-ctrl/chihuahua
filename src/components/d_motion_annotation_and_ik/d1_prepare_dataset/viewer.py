@@ -44,15 +44,18 @@ INTERPET_NAMES = (
 )
 # DogML's dog side is the MANN skeleton in another joint order. The order below follows the
 # kinematic chains of the dataset's vis.py, matched to the BVH joints by segment length: tail,
-# the two hind legs, spine, then the two fore legs hanging from the neck joint. read_dogml
-# checks the lengths of the hind and fore leg segments against it.
+# the two hind legs, spine, then the two fore legs hanging from the neck joint, the right leg
+# before the left in both pairs. Left and right were told apart on the clip that MANN and DogML
+# share (D1_007_KAN01_001, frames 1-592): with this order the trunk turns the same way in both
+# and the left hip lies to the left of the direction of travel. read_dogml checks the lengths
+# of the hind and fore leg segments against the order.
 DOGML_DOG_NAMES = (
     "Hips", "Tail", "Tail1", "Tail1Site",
-    "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftFootSite",
     "RightUpLeg", "RightLeg", "RightFoot", "RightFootSite",
+    "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftFootSite",
     "Spine", "Spine1",
-    "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "LeftHandSite",
     "RightShoulder", "RightArm", "RightForeArm", "RightHand", "RightHandSite",
+    "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "LeftHandSite",
     "Neck", "Head", "HeadSite",
 )
 # Segment lengths of the MANN skeleton in metres: thigh, shank, hind foot; upper arm, forearm, fore foot.

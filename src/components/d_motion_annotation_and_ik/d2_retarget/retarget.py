@@ -10,7 +10,9 @@ stay put, while forces, torques and balance are left to the physical tracking th
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
+import multiprocessing
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,13 +35,16 @@ DEFAULT_OUT_DIR = REPO_ROOT / "artifacts/retarget"
 HEAD_BODY = "head_hinge_body"
 # How strongly each kind of target pulls, per metre of error. The feet decide; the hips place
 # the trunk; knee and ankle only choose among the leg poses that reach the foot.
-COSTS = {"foot": 10.0, "hip": 3.0, "ankle": 1.0, "knee": 1.0, "head": 1.0}
+COSTS = {"foot": 10.0, "hip": 3.0, "ankle": 0.3, "knee": 0.3, "head": 1.0}
 POSTURE_COST = 0.03
 EQUALITY_COST = 10.0
 SOLVER = "daqp"
 SOLVER_DAMPING = 1.0e-6
 FIRST_FRAME_ITERATIONS = 300
-FRAME_ITERATIONS = 30
+FRAME_ITERATIONS = 100
+# Levenberg-Marquardt damping of the targets: steps shorten while the error is large, which
+# keeps the solution from swinging between joint limits when a target is out of reach.
+TASK_DAMPING = 1.0
 # A frame has converged when one more step would move no coordinate by more than this.
 CONVERGED_STEP = 1.0e-4
 
@@ -68,10 +73,15 @@ class Robot:
         return data.xpos[mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, name)]
 
 
-def load_robot() -> Robot:
+def robot_mjcf() -> str:
     """b's model of the robot, built from the current body description and geometry."""
     case = view_mujoco.build_default_case()
-    text = Path(case.mjcf_path).read_text(encoding="utf-8")
+    return Path(case.mjcf_path).read_text(encoding="utf-8")
+
+
+def load_robot(text: str | None = None) -> Robot:
+    """The robot from its MJCF text; built afresh from b when none is given."""
+    text = robot_mjcf() if text is None else text
     model = mujoco.MjModel.from_xml_string(text)
     if model.jnt_type[0] != mujoco.mjtJoint.mjJNT_FREE or (model.jnt_type[1:] != mujoco.mjtJoint.mjJNT_HINGE).any():
         raise ValueError("the robot model must be a floating base followed by hinge joints")
@@ -132,7 +142,8 @@ def solve(robot: Robot, targets: Targets, time_scaling: bool = True) -> Retarget
     tasks = {}
     for name in names:
         frame, kind = frame_of(name)
-        tasks[name] = mink.FrameTask(frame_name=frame, frame_type=kind, position_cost=1.0, orientation_cost=0.0)
+        tasks[name] = mink.FrameTask(frame_name=frame, frame_type=kind, position_cost=1.0, orientation_cost=0.0,
+                                     lm_damping=TASK_DAMPING)
     posture = mink.PostureTask(model, cost=POSTURE_COST)
     posture.set_target(model.qpos0)
     extra: list = [posture]
@@ -250,7 +261,8 @@ def retarget_clip(robot: Robot, clip, skeleton: SkeletonMap, time_scaling: bool 
     targets = build_targets(clip, skeleton, robot.dimensions)
     result = solve(robot, targets, time_scaling)
     derived = kinematics(robot, result)
-    return result, derived, metrics.evaluate(robot.model, result, derived)
+    standing = min(robot.dimensions.rear_hip_height, robot.dimensions.front_hip_height)
+    return result, derived, metrics.evaluate(robot.model, result, derived, standing)
 
 
 def clip_names(dataset: str) -> list[str]:
@@ -273,6 +285,29 @@ def read_clip(dataset: str, name: str):
     return datasets.read_interpet(datasets.INTERPET / name)
 
 
+_WORKER_ROBOT: Robot | None = None
+
+
+def _set_worker_robot(text: str) -> None:
+    global _WORKER_ROBOT
+    _WORKER_ROBOT = load_robot(text)
+
+
+def _retarget_to_file(job: tuple[str, str, Path, bool]) -> dict:
+    """Retarget one clip and write it, on the robot this process was given."""
+    dataset, name, out_dir, time_scaling = job
+    if _WORKER_ROBOT is None:
+        raise RuntimeError("the worker has no robot model")
+    try:
+        clip = read_clip(dataset, name)
+        result, derived, row = retarget_clip(_WORKER_ROBOT, clip, SKELETONS[dataset], time_scaling)
+    except (FileNotFoundError, ValueError) as error:
+        # This clip stops here; it is reported, listed in failures.csv, and fails the run.
+        return {"clip": Path(name).stem, "error": str(error)}
+    write(_WORKER_ROBOT, result, derived, out_dir / f"{Path(name).stem}.npz")
+    return {"clip": Path(name).stem, **row}
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Retarget recorded animal motion onto the robot.")
     parser.add_argument("--dataset", choices=sorted(SKELETONS), default="mann")
@@ -283,6 +318,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-time-scale", action="store_true",
                         help="Keep the recorded timing instead of shortening it by the square root of the length scale.")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--jobs", type=int, default=1, help="Clips retargeted at the same time.")
     return parser
 
 
@@ -298,24 +334,55 @@ def main(argv: Iterable[str] | None = None) -> int:
     else:
         chosen = []
         for wanted in args.clip or [available[0]]:
-            matches = [name for name in available if name.endswith(wanted)]
+            matches = [name for name in available if Path(name).name == wanted]
+            matches = matches or [name for name in available if name.endswith(wanted)]
             if len(matches) != 1:
                 raise SystemExit(f"FATAL: --clip {wanted} matches {len(matches)} clips of {args.dataset}")
             chosen.extend(matches)
-    robot = load_robot()
-    skeleton = SKELETONS[args.dataset]
+    if args.jobs < 1:
+        raise SystemExit("FATAL: --jobs must be at least 1")
     out_dir = args.out_dir / args.dataset
+    jobs = [(args.dataset, name, out_dir, not args.no_time_scale) for name in chosen]
     rows = []
-    for number, name in enumerate(chosen, start=1):
-        clip = read_clip(args.dataset, name)
-        result, derived, row = retarget_clip(robot, clip, skeleton, time_scaling=not args.no_time_scale)
-        path = out_dir / f"{Path(name).stem}.npz"
-        write(robot, result, derived, path)
-        rows.append({"clip": Path(name).stem, **row})
-        print(f"[{number}/{len(chosen)}] {Path(name).stem}: {metrics.one_line(row)}", flush=True)
+    # b writes the model to one file; it is built once here and handed to every worker as text.
+    text = robot_mjcf()
+    pool = None
+    if args.jobs == 1:
+        _set_worker_robot(text)
+        finished = map(_retarget_to_file, jobs)
+    else:
+        pool = multiprocessing.get_context("spawn").Pool(args.jobs, initializer=_set_worker_robot, initargs=(text,))
+        finished = pool.imap(_retarget_to_file, jobs)
+    failures = []
+    try:
+        for number, row in enumerate(finished, start=1):
+            if "error" in row:
+                failures.append(row)
+                print(f"[{number}/{len(chosen)}] {row['clip']}: FAILED: {row['error']}", file=sys.stderr, flush=True)
+                continue
+            rows.append(row)
+            print(f"[{number}/{len(chosen)}] {row['clip']}: {metrics.one_line(row)}", flush=True)
+    finally:
+        if pool is not None:
+            pool.terminate()
+            pool.join()
+    failed = out_dir / "failures.csv"
+    if failures:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with failed.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["clip", "error"])
+            writer.writeheader()
+            writer.writerows(failures)
+    elif args.all and failed.exists():
+        failed.unlink()
+    if not rows:
+        raise SystemExit(f"FATAL: none of the {len(chosen)} clip(s) could be retargeted; see {failed}")
     summary = out_dir / "metrics.csv"
     metrics.write_csv(rows, summary, merge=not args.all)
     print(f"wrote {len(rows)} reference motion(s) to {out_dir} and the metrics to {summary}")
+    if failures:
+        print(f"FATAL: {len(failures)} clip(s) failed; listed in {failed}", file=sys.stderr)
+        return 1
     return 0
 
 

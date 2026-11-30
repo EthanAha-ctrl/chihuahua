@@ -24,6 +24,9 @@ MISSING = -1
 # moves slower than this over the ground.
 CONTACT_HEIGHT_M = 0.015
 CONTACT_SPEED_M_S = 0.20
+# A resting foot stays within this distance of where its rest began, for at least this long.
+REST_DRIFT_M = 0.010
+MIN_REST_S = 0.08
 # Window of the majority vote that removes single-frame flicker from the contact labels.
 CONTACT_VOTE_FRAMES = 5
 # Below this confidence a recorded point is treated as not observed.
@@ -119,6 +122,26 @@ def runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(edges[::2], edges[1::2]))
 
 
+def held_still(low_and_slow: np.ndarray, xy: np.ndarray, min_frames: int) -> np.ndarray:
+    """The frames in which a foot rests: low, slow, and staying within REST_DRIFT_M of one spot.
+
+    A foot that creeps along the ground is low and slow throughout, yet it is not at rest; holding
+    it at one spot would drag the leg behind the body. Each stretch is therefore cut where the
+    foot has left the spot it started from, the frame of the cut is given up as moving, and what
+    remains counts as rest only if it lasts at least `min_frames`.
+    """
+    resting = np.zeros(len(low_and_slow), dtype=bool)
+    for start, end in runs(low_and_slow):
+        first = start
+        while first < end:
+            away = np.linalg.norm(xy[first:end] - xy[first], axis=1) > REST_DRIFT_M
+            last = first + int(np.argmax(away)) if away.any() else end
+            if last - first >= min_frames:
+                resting[first:last] = True
+            first = last + 1
+    return resting
+
+
 def build_targets(clip, skeleton: SkeletonMap, robot: RobotDimensions) -> Targets:
     """`clip` is a d1 MotionClip: `xyz` (T, J, 3), `names`, `fps`, `up_axis`, optional `confidence`."""
     if clip.names is None:
@@ -152,9 +175,11 @@ def build_targets(clip, skeleton: SkeletonMap, robot: RobotDimensions) -> Target
     ankle = {leg: point(skeleton.legs[leg].ankle) for leg in LEGS}
     foot = {leg: point(skeleton.legs[leg].foot) for leg in LEGS}
 
-    # "Left" has to be the animal's left, or the legs would be crossed over on the robot.
-    up = np.array([0.0, 0.0, 1.0])
-    handed = np.einsum("ij,ij->i", np.cross(up, front - rear), rear_left)
+    # "Left" has to be the animal's left, or the legs would be crossed over on the robot. The
+    # test is made in the animal's own frame, back being the side away from its feet, so that
+    # it also holds for an animal that sits up or rolls over.
+    back = 0.5 * (rear + front) - np.mean([foot[leg] for leg in LEGS], axis=0)
+    handed = np.einsum("ij,ij->i", np.cross(back, front - rear), rear_left)
     if np.median(handed) <= 0.0:
         raise ValueError(f"{clip.name}: left and right of the source skeleton are exchanged")
 
@@ -234,6 +259,7 @@ def build_targets(clip, skeleton: SkeletonMap, robot: RobotDimensions) -> Target
         target[:, :2] += (widen[end] if side == "left" else -widen[end]) * left_over_ground
         observed = weight(joints.foot) > 0.0
         resting = resting_at[leg] & observed
+        resting = held_still(resting, target[:, :2], max(int(round(MIN_REST_S * float(clip.fps))), 1))
         for start, end in runs(resting):
             target[start:end, :2] = target[start:end, :2].mean(axis=0)
             target[start:end, 2] = 0.0
