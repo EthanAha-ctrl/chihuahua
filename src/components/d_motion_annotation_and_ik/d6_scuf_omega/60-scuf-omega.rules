@@ -1,0 +1,5 @@
+# SCUF Omega (Corsair, 1b1c): 3a27 in PS mode, 3a28 in PC mode.
+# Lets the user at the seat open the HID interfaces and the USB device without root.
+# Install: sudo cp 60-scuf-omega.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+KERNEL=="hidraw*", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="3a27|3a28", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1b1c", ATTR{idProduct}=="3a27|3a28", TAG+="uaccess"

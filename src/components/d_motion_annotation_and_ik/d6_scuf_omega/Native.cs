@@ -31,6 +31,7 @@ internal static class Native
     [DllImport("libusb-1.0")] internal static extern int libusb_init(out IntPtr context);
     [DllImport("libusb-1.0")] internal static extern void libusb_exit(IntPtr context);
     [DllImport("libusb-1.0")] internal static extern IntPtr libusb_open_device_with_vid_pid(IntPtr context, ushort vid, ushort pid);
+    [DllImport("libusb-1.0")] internal static extern int libusb_set_auto_detach_kernel_driver(IntPtr handle, int enable);
     [DllImport("libusb-1.0")] internal static extern int libusb_claim_interface(IntPtr handle, int number);
     [DllImport("libusb-1.0")] internal static extern int libusb_release_interface(IntPtr handle, int number);
     [DllImport("libusb-1.0")] internal static extern void libusb_close(IntPtr handle);
@@ -42,7 +43,7 @@ internal static class Native
         var p = hid_error(handle);
         if (p == IntPtr.Zero) return "HIDAPI returned no error description";
         var text = new StringBuilder();
-        // macOS wchar_t is UTF-32, not .NET's UTF-16.
+        // wchar_t is UTF-32 on macOS and Linux, not .NET's UTF-16.
         for (int i = 0; i < 2048; i++)
         {
             int c = Marshal.ReadInt32(p, i * 4);

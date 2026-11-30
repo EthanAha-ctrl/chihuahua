@@ -23,10 +23,13 @@ internal sealed class Capture(InputState state)
         var readers = new List<Task>();
         try
         {
-            if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("Native transport currently built/validated for macOS; no platform fallback");
+            bool mac=OperatingSystem.IsMacOS();
+            if (!mac && !OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Native transport is built for macOS and Linux; no platform fallback");
+            // What to check when the operating system refuses access to the controller.
+            string access=mac?"Grant Input Monitoring to the launching application.":"Install 60-scuf-omega.rules (see README) and replug the controller.";
             if (Native.hid_init()!=0) throw new IOException("HIDAPI init failed");
             initialized=true;
-            Native.hid_darwin_set_open_exclusive(0);
+            if (mac) Native.hid_darwin_set_open_exclusive(0);
             var entries=new Dictionary<string,Native.HidInfo>();
             IntPtr head=Native.hid_enumerate(0x1B1C,0);
             try
@@ -41,12 +44,12 @@ internal sealed class Capture(InputState state)
             }
             finally { Native.hid_free_enumeration(head); }
             if (entries.Count!=2 || entries.Values.Select(x=>x.Product).Distinct().Count()!=1)
-                throw new IOException($"Expected two HID paths for one wired Omega; found {entries.Count}. Check USB and Input Monitoring permission.");
+                throw new IOException($"Expected two HID paths for one wired Omega; found {entries.Count}. Check the USB connection. {access}");
             state.Ps=entries.First().Value.Product==0x3A27;
             foreach (var (path,info) in entries)
             {
                 var handle=Native.hid_open_path(path);
-                if (handle==IntPtr.Zero) throw new IOException($"Open IF {info.Interface}: {Native.HidError(handle)}. Grant Input Monitoring to the launching application.");
+                if (handle==IntPtr.Zero) throw new IOException($"Open IF {info.Interface}: {Native.HidError(handle)}. {access}");
                 if (!handles.TryAdd(info.Interface,handle)) { Native.hid_close(handle); throw new IOException("Duplicate HID interface"); }
             }
             int vendorInterface=state.Ps?1:0;
@@ -56,7 +59,9 @@ internal sealed class Capture(InputState state)
             {
                 Native.UsbCheck(Native.libusb_init(out context),"libusb init");
                 usb=Native.libusb_open_device_with_vid_pid(context,0x1B1C,0x3A28);
-                if (usb==IntPtr.Zero) throw new IOException("Cannot open Omega PC USB device");
+                if (usb==IntPtr.Zero) throw new IOException($"Cannot open Omega PC USB device. {access}");
+                // Linux binds its own gamepad driver to this interface; libusb hands it back on release.
+                if (!mac) Native.UsbCheck(Native.libusb_set_auto_detach_kernel_driver(usb,1),"Auto-detach kernel driver");
                 Native.UsbCheck(Native.libusb_claim_interface(usb,5),"Claim IF 5");
                 claimed=true;
             }

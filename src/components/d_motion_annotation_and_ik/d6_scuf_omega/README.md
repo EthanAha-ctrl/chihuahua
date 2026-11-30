@@ -56,7 +56,7 @@
 |项目|尚待确定|
 |---|---|
 |同模式输入兼容性|IMU、独立 extra keys、触控板滑动能否在同一设备模式下同时读取；到货后测试 PC／PS5 模式及有线／接收器连接。|
-|运行平台|最终在 Windows、macOS 还是 Linux 上运行；已查到的读取路径不能直接保证跨平台适用。|
+|运行平台|macOS 已验证；Linux 已可构建，实机读取待验证（见“构建与运行”）；Windows 未支持。|
 |额外键持续与并发输入|按住／释放是否正确上报；多个额外键与摇杆同时操作时是否冲突、丢事件。|
 |触控板与 Create 独立性|两者能否分别绑定“保存关键帧”和“录制”，同时读取滑动，避免固件默认映射造成重复触发。|
 |IMU 颈部控制|数据可读取后，确定校准、角度比例、漂移处理，以及冻结／重新定中的操作。|
@@ -67,3 +67,41 @@
 |动作数据与执行接口|关键帧插值、录制内容、接触标注、IK 到扭矩控制及 RL 导出契约尚未完成详细设计与 sign-off。|
 
 G1–G4 暂时空置，不承担运动操作。
+---
+
+## 构建与运行
+
+程序支持 macOS 与 Linux（x86_64）。两个平台使用同一份 C# 源码、同一份 `packages.lock.json`（Avalonia 11.3.23 及其传递依赖），原生库取自同一组源码包：HIDAPI 0.15.0 与 libusb 1.0.29，按相同的 SHA-256 校验。平台之间的差别限于原生库的编译方式与设备访问权限。
+
+| 项目 | macOS | Linux |
+| --- | --- | --- |
+| 原生库构建 | `./build_native.zsh` | `./build_native.sh` |
+| HIDAPI 后端 | IOKit（`mac/hid.c`） | hidraw（`linux/hid.c`） |
+| 产物（位于 `.tools/omega-native/`） | `libhidapi.dylib`、`libusb-1.0.dylib` | `libhidapi.so`、`libusb-1.0.so` |
+| .NET SDK | 本机已安装的 .NET 9 | 9.0.321，由 `build_native.sh` 按 SHA-512 校验后装入 `.tools/dotnet/` |
+| 设备访问权限 | 向启动程序授予 Input Monitoring | 安装 `60-scuf-omega.rules` |
+| PC 模式下的 5 号接口 | 直接认领 | 内核的手柄驱动先行绑定该接口；程序认领时由 libusb 暂时解除绑定，释放后自动恢复 |
+
+Linux 上的一次性准备（需要管理员权限）：
+
+```bash
+sudo dnf install systemd-devel
+sudo cp 60-scuf-omega.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+```
+
+前者提供 `libudev.h`，HIDAPI 的 hidraw 后端与 libusb 的设备发现均依赖它；后者使当前登录用户无需 root 即可打开手柄的 HID 接口与 USB 设备。规则安装后须重新插拔手柄。
+
+构建与运行（在本目录内）：
+
+```bash
+./build_native.sh                                   # macOS 上为 ./build_native.zsh
+DOTNET=../../../../.tools/dotnet/dotnet             # macOS 上为 dotnet
+$DOTNET restore --locked-mode
+$DOTNET build --no-restore
+$DOTNET bin/Debug/net9.0/OmegaViewer.dll            # 监视窗口
+$DOTNET bin/Debug/net9.0/OmegaViewer.dll --probe 5  # 无窗口采集 5 秒并打印报文统计
+```
+
+`restore --locked-mode` 在依赖解析结果与 `packages.lock.json` 不一致时报错，两个平台由此取得相同的包版本。
+
+Linux 路径的验证状态：构建通过；未接手柄时 `--probe` 报告未找到设备并以非零状态退出。HID 报文读取、厂商协议握手、IMU 与 5 号接口的认领及归还尚未在实机上验证。

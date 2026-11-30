@@ -9,10 +9,18 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
     <Content Include="$(OmegaNative)/libhidapi.dylib" Link="libhidapi.dylib" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(OmegaNative)/libusb-1.0.dylib" Link="libusb-1.0.dylib" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <Content Include="$(OmegaNative)/libhidapi.so" Link="libhidapi.so" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(OmegaNative)/libusb-1.0.so" Link="libusb-1.0.so" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <Target Name="CheckNativeLibraries" BeforeTargets="PrepareForBuild">
-    <Error Condition="!Exists('$(OmegaNative)/libhidapi.dylib') Or !Exists('$(OmegaNative)/libusb-1.0.dylib')" Text="Run ./build_native.zsh in d6_scuf_omega before building." />
+    <Error Condition="!$([MSBuild]::IsOSPlatform('OSX')) And !$([MSBuild]::IsOSPlatform('Linux'))" Text="The native transport is built for macOS and Linux only." />
+    <Error Condition="$([MSBuild]::IsOSPlatform('OSX')) And (!Exists('$(OmegaNative)/libhidapi.dylib') Or !Exists('$(OmegaNative)/libusb-1.0.dylib'))" Text="Run ./build_native.zsh in d6_scuf_omega before building." />
+    <Error Condition="$([MSBuild]::IsOSPlatform('Linux')) And (!Exists('$(OmegaNative)/libhidapi.so') Or !Exists('$(OmegaNative)/libusb-1.0.so'))" Text="Run ./build_native.sh in d6_scuf_omega before building." />
   </Target>
 </Project>
