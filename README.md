@@ -138,3 +138,11 @@ d^{(k)} &= \arg\min_{d\in\mathcal{D}}\ F^{(k)}(d) \quad \text{s.t.}\quad c(d)\ge
 | 21 | Controller 规模 | 4 × 128 MLP. |
 | 22 | 搜索中的保留策略 | 精英保留. 带入下一轮的精英在新一轮的策略下重新评价, 不沿用旧分数. 所有评价过的候选留档, 作为搜索的数据. |
 | 23 | 复现 | 取用某篇论文的方法之前, 先把它移植到 MuJoCo, 复现并验证其结果, 再并入本流程. |
+
+## phase 3, the structure
+
+这个phase 来做真的cad design, 静态design, 通过真的, 复杂的结构替换掉 single rod model
+
+## phase 4, sim to real, online RL, model plasticity
+
+这个phase, model 是要deploy 到cnc真机. 我们需要通过 model plasticity 来 absorb sim2real gap, 通过online RL 做 back propagation. 但reward signal 是蛮难的, 是know-now 😉
