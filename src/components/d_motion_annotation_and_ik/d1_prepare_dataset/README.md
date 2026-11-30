@@ -11,5 +11,5 @@
 原始坐标、单位、帧序和置信度应保留；
 视角通过相机调整。
 
-retarget 在 `d1_prepare_dataset` 中完成，输出适配本机机器人结构的参考运动。
-`d2_labelled_training` 接收这些参考运动，负责物理跟踪教师训练与局部目标条件策略蒸馏。
+retarget 在 `d2_retarget` 中完成：读取 `d1_prepare_dataset` 的原始运动，输出适配本机机器人结构的参考运动。
+`d3_labelled_training` 接收这些参考运动，负责物理跟踪教师训练与局部目标条件策略蒸馏。
