@@ -259,6 +259,14 @@ class SnapshotSolveTest(unittest.TestCase):
             reaction = np.array(summary["clamp_reaction"]["force_n"])
             expected = np.array(summary["clamp_reaction"]["expected_force_n"])
             self.assertLess(float(np.linalg.norm(reaction - expected)), 0.02 * float(np.linalg.norm(expected)))
+            # So is its moment, once the lever arms are taken in the deflected shape.
+            moment = np.array(summary["clamp_reaction"]["moment_nm"])
+            expected_moment = np.array(summary["clamp_reaction"]["expected_moment_nm"])
+            self.assertLess(float(np.linalg.norm(moment - expected_moment)),
+                            0.02 * float(np.linalg.norm(expected_moment)))
+            undeflected = np.array(summary["clamp_reaction"]["snapshot_pose_moment_nm"])
+            self.assertGreater(float(np.linalg.norm(moment - undeflected)),
+                               float(np.linalg.norm(moment - expected_moment)))
 
 
 if __name__ == "__main__":

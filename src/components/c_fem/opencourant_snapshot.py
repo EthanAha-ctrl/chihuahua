@@ -698,6 +698,11 @@ def summarize_results(case: SnapshotCase, t01_csv: Path) -> dict[str, Any]:
     # goes straight into the support and never enters the structure.
     elsewhere = [load for load in case.loads if load.node != CLAMP_NODE]
     held_force, held_moment = load_resultant(case.deck, elsewhere, CLAMP_NODE)
+    # The solver balances the structure where it has deflected to: each force keeps its direction
+    # and moves with its node, so its lever arm about the clamp grows by the node's displacement.
+    deflection_moment = np.zeros(3)
+    for load in elsewhere:
+        deflection_moment += np.cross(displacements[load.node][-1] * 1.0e-3, load.force_n)
     return {
         "settled": settled_change <= SETTLED_RELATIVE_CHANGE,
         "peak_strain_change_over_last_tenth": settled_change,
@@ -714,9 +719,12 @@ def summarize_results(case: SnapshotCase, t01_csv: Path) -> dict[str, Any]:
         "clamp_reaction": {
             "force_n": [float(v) for v in clamp[:3] * results.RADIOSS_FORCE_UNIT_TO_N],
             "moment_nm": [float(v) for v in clamp[3:]],
-            # Statics in the snapshot pose: minus the resultant of the loads on the other nodes.
+            # Statics: minus the resultant of the loads on the other nodes, the moment taken
+            # about the clamp in the deflected shape. The snapshot-pose moment is kept beside it;
+            # their difference is what the deflection does to the moment balance.
             "expected_force_n": [float(v) for v in -held_force],
-            "expected_moment_nm": [float(v) for v in -held_moment],
+            "expected_moment_nm": [float(v) for v in -(held_moment + deflection_moment)],
+            "snapshot_pose_moment_nm": [float(v) for v in -held_moment],
         },
     }
 
@@ -762,7 +770,8 @@ def print_results(summary: Mapping[str, Any]) -> None:
     clamp = summary["clamp_reaction"]
     print(f"clamp reaction: {np.linalg.norm(clamp['force_n']):.3g} N, {np.linalg.norm(clamp['moment_nm']):.3g} N·m "
           f"(expected {np.linalg.norm(clamp['expected_force_n']):.3g} N, "
-          f"{np.linalg.norm(clamp['expected_moment_nm']):.3g} N·m)")
+          f"{np.linalg.norm(clamp['expected_moment_nm']):.3g} N·m; "
+          f"{np.linalg.norm(clamp['snapshot_pose_moment_nm']):.3g} N·m in the undeflected pose)")
     print(f"peak strain change over the last tenth of the run: "
           f"{100 * summary['peak_strain_change_over_last_tenth']:.3g}%")
 
