@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Basic motion mass, COM, inertia, and free-space torque estimates.
 
-This is a rough electromechanical design scaffold, not a CAD-derived mass
-model. It turns the current linkage geometry into structured mass elements and
-representative free-space inertial torque estimates so design iterations have
-a single place to update mass and actuator margin.
+It turns the current linkage geometry into structured mass elements and representative
+free-space inertial torque estimates so design iterations have a single place to update mass
+and actuator margin. Purchased parts take their mass from the vendor lists. Structural parts
+take mass, centre of mass and inertia from their STEP solids (`structure_geometry`), which
+are drawn in the reference pose and move rigidly with the link each belongs to.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from markdown_it.tree import SyntaxTreeNode
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, DogDescription, load_dog_description
 from src.components.z_common.knee_spring import KneeSpring, knee_bend_rad, knee_spring_from_mapping
 from src.components.z_common.endpoint_geometry import LEG_ORDER, RobotGeometry, foot_points, waist_joint_points
+from src.components.z_common import structure_geometry
 
 
 DEFAULT_MATERIALS_PATH = Path(__file__).resolve().parents[3] / "vendor/components/material/lists.md"
@@ -139,6 +141,8 @@ class LegChain:
     solved_toe_endpoint: np.ndarray
     requested_toe_endpoint: np.ndarray
     ik_stretch_m: float
+    # Rotations that carry the trunk's leg basis onto the thigh, the shank and the toe link.
+    link_rotations: tuple[np.ndarray, np.ndarray, np.ndarray]
 
     @property
     def toe_endpoint(self) -> np.ndarray:
@@ -170,6 +174,9 @@ class MassElement:
     leg: str | None = None
     distal_level: int | None = None
     notes: str = ""
+    # Inertia tensor about the centre of mass, in world axes at this pose. Structural parts
+    # carry it from their solids; the other elements are point masses.
+    inertia_kg_m2: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +207,8 @@ class MassModel:
         for element in self.elements:
             r = element.com_m - com
             inertia += element.mass_kg * (float(np.dot(r, r)) * np.eye(3) - np.outer(r, r))
+            if element.inertia_kg_m2 is not None:
+                inertia += element.inertia_kg_m2
         return inertia
 
 
@@ -232,19 +241,7 @@ class CaseRecord:
 
 @dataclass(frozen=True)
 class BasicMotionAssumptions:
-    body_height_m: float = 0.055
-    body_equivalent_fill_fraction: float = 0.055
-    waist_equivalent_fill_fraction: float = 0.080
-    leg_link_width_m: float = 0.018
-    leg_link_depth_m: float = 0.012
-    leg_equivalent_fill_fraction: float = 0.65
-    toe_link_width_m: float = 0.014
-    toe_link_depth_m: float = 0.010
-    toe_link_equivalent_fill_fraction: float = 0.70
     foot_pad_mass_kg: float = 0.008
-    head_link_width_m: float = 0.012
-    head_link_depth_m: float = 0.008
-    head_equivalent_fill_fraction: float = 0.60
     joint_angular_accel_rad_s2: float = 10.0
     waist_angular_accel_rad_s2: float = 6.0
     neck_angular_accel_rad_s2: float = 8.0
@@ -265,6 +262,11 @@ def rotate_about_axis(vector: np.ndarray, axis: np.ndarray, theta: float) -> np.
     c = math.cos(theta)
     s = math.sin(theta)
     return vector * c + np.cross(axis, vector) * s + axis * float(np.dot(axis, vector)) * (1.0 - c)
+
+
+def axis_rotation(axis: np.ndarray, theta: float) -> np.ndarray:
+    """The matrix of `rotate_about_axis`: it turns vectors by `theta` about `axis`."""
+    return np.column_stack([rotate_about_axis(basis, axis, theta) for basis in np.eye(3)])
 
 
 def normalized(vector: np.ndarray) -> np.ndarray:
@@ -628,6 +630,11 @@ def solve_leg_chain_from_angles(
     toe_dir = normalized(rotate_about_axis(lower_dir, leg_pitch_axis, toe_bend_rad))
     toe_endpoint = toe_joint + toe_dir * links.distal_endpoint_m
 
+    # The same rotations as whole-link orientations, for whatever is fixed to each link.
+    thigh = axis_rotation(leg_pitch_axis, hip_pitch_rad) @ axis_rotation(hip_ab_axis, hip_ab_rad)
+    shank = axis_rotation(leg_pitch_axis, knee_bend_rad) @ thigh
+    toe = axis_rotation(leg_pitch_axis, toe_bend_rad) @ shank
+
     return LegChain(
         hip=hip,
         knee=knee,
@@ -635,6 +642,7 @@ def solve_leg_chain_from_angles(
         solved_toe_endpoint=toe_endpoint,
         requested_toe_endpoint=toe_endpoint if requested_toe_endpoint is None else requested_toe_endpoint,
         ik_stretch_m=0.0,
+        link_rotations=(thigh, shank, toe),
     )
 
 
@@ -687,12 +695,158 @@ def make_head_chain(description: DogDescription, pose: BodyPose) -> HeadChain:
     )
 
 
-def box_mass(material: Material, length_m: float, width_m: float, height_m: float, fill_fraction: float) -> float:
-    return material.density_kg_m3 * length_m * width_m * height_m * fill_fraction
+@dataclass(frozen=True)
+class StructurePart:
+    """One structural part: the stem of its STEP file and the mass element it becomes.
+
+    The stem is also the name of the rod-graph member the part spans.
+    """
+
+    name: str
+    element: str
+    leg: str | None = None
+    distal_level: int | None = None
 
 
-def strut_mass(material: Material, length_m: float, width_m: float, depth_m: float, fill_fraction: float) -> float:
-    return material.density_kg_m3 * length_m * width_m * depth_m * fill_fraction
+def structure_parts() -> tuple[StructurePart, ...]:
+    parts = [
+        StructurePart("front_body_spine", "front_body_shell"),
+        StructurePart("rear_body_spine", "rear_body_shell"),
+        StructurePart("waist_yaw_pitch", "waist_link_shell"),
+        StructurePart("head_neck", "neck_link"),
+        StructurePart("head_upper_hinge_mount", "head_upper_hinge_mount"),
+        StructurePart("head_lower_hinge_mount", "head_lower_hinge_mount"),
+        StructurePart("head_upper_jaw", "upper_claw_jaw"),
+        StructurePart("head_lower_jaw", "lower_claw_jaw"),
+    ]
+    for leg in LEG_ORDER:
+        parts.extend([
+            # The hip cross-link is part of the trunk, so it carries no leg tag.
+            StructurePart(f"{leg}_hip_cross", f"{leg}_hip_cross"),
+            StructurePart(f"{leg}_upper", f"{leg}_upper_link", leg, 1),
+            StructurePart(f"{leg}_lower", f"{leg}_lower_link", leg, 2),
+            StructurePart(f"{leg}_toe", f"{leg}_toe_link", leg, 3),
+        ])
+    return tuple(parts)
+
+
+def structure_part_frames(
+    pose: BodyPose,
+    legs: Mapping[str, LegChain],
+    head: HeadChain,
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Per structural part: the origin and orientation of the link it is fixed to.
+
+    The orientation's columns are three orthonormal directions that turn with the link. A
+    point fixed to the link keeps its coordinates in this frame at every pose.
+    """
+    world_up = np.array([0.0, 0.0, 1.0])
+    rear = np.eye(3)
+    front = np.column_stack([pose.front_forward, pose.front_left, pose.front_up])
+    # The waist link turns with the yaw joint only; the pitch axis is its lateral direction.
+    waist = np.column_stack([np.cross(pose.front_left, world_up), pose.front_left, world_up])
+    frames = {
+        "rear_body_spine": (pose.yaw_joint, rear),
+        "waist_yaw_pitch": (pose.yaw_joint, waist),
+        "front_body_spine": (pose.pitch_joint, front),
+    }
+    for leg, chain in legs.items():
+        is_front = leg.startswith("front")
+        frames[f"{leg}_hip_cross"] = (pose.pitch_joint if is_front else pose.yaw_joint, front if is_front else rear)
+        basis = np.column_stack(pose.bases[leg])
+        thigh, shank, toe = chain.link_rotations
+        frames[f"{leg}_upper"] = (chain.hip, thigh @ basis)
+        frames[f"{leg}_lower"] = (chain.knee, shank @ basis)
+        frames[f"{leg}_toe"] = (chain.toe_joint, toe @ basis)
+
+    gap = head.upper_hinge - head.lower_hinge
+    if float(np.linalg.norm(gap)) < 1e-9:
+        raise ValueError("the head's hinge gap is zero, so the head has no defined up direction")
+    head_up = normalized(gap)
+    neck = head.hinge - head.neck_origin
+    head_forward = normalized(neck - float(np.dot(neck, head_up)) * head_up)
+    head_left = np.cross(head_up, head_forward)
+    head_frame = np.column_stack([head_forward, head_left, head_up])
+    frames["head_neck"] = (head.neck_origin, head_frame)
+    frames["head_upper_hinge_mount"] = (head.hinge, head_frame)
+    frames["head_lower_hinge_mount"] = (head.hinge, head_frame)
+    for name, hinge, tip in (("head_upper_jaw", head.upper_hinge, head.upper_tip),
+                             ("head_lower_jaw", head.lower_hinge, head.lower_tip)):
+        along = normalized(tip - hinge)
+        frames[name] = (hinge, np.column_stack([along, head_left, np.cross(along, head_left)]))
+    return frames
+
+
+def reference_chains(description: DogDescription) -> tuple[RobotGeometry, BodyPose, dict[str, LegChain], HeadChain]:
+    """The reference pose, in which the structure's STEP solids are drawn: the waist at its
+    bias angles, the feet on their stance targets, the head at its bias angles."""
+    g = robot_geometry(description)
+
+    def bias_deg(joint: str) -> float:
+        item = description.joint_ranges[joint]
+        return max(item.min_deg, min(item.max_deg, item.bias_deg))
+
+    pose = make_body_pose(g, description.viewer.body_z_m, bias_deg("waist_yaw"), bias_deg("waist_pitch"))
+    targets = leg_endpoint_targets(g)
+    legs = {name: solve_leg_chain(description, pose, name, targets[name]) for name in LEG_ORDER}
+    return g, pose, legs, make_head_chain(description, pose)
+
+
+# Per description object: the solids it was computed from, and each part's volume, centroid
+# and second moments in its link frame. Reading the STEP files is slow, and the mass model is
+# rebuilt at every pose, so this is done once.
+_STRUCTURE_LOCAL: dict[int, tuple[DogDescription, Any, dict[str, tuple[float, np.ndarray, np.ndarray]]]] = {}
+
+
+def structure_local_properties(description: DogDescription) -> dict[str, tuple[float, np.ndarray, np.ndarray]]:
+    """Per structural part: volume (m³), and centroid (m) and second moments (m⁵) in the
+    frame of the link the part is fixed to. These do not change with the pose."""
+    parts = structure_parts()
+    solids = structure_geometry.read_solids(description.build.structure_geometry_dir, {part.name for part in parts})
+    cached = _STRUCTURE_LOCAL.get(id(description))
+    if cached is not None and cached[0] is description and cached[1] is solids:
+        return cached[2]
+    _g, pose, legs, head = reference_chains(description)
+    frames = structure_part_frames(pose, legs, head)
+    local = {}
+    for part in parts:
+        origin, orientation = frames[part.name]
+        solid = solids[part.name]
+        local[part.name] = (
+            solid.volume_m3,
+            orientation.T @ (solid.centroid_m - origin),
+            orientation.T @ solid.second_moments_m5 @ orientation,
+        )
+    _STRUCTURE_LOCAL[id(description)] = (description, solids, local)
+    return local
+
+
+def structure_elements(
+    description: DogDescription,
+    structural: Material,
+    pose: BodyPose,
+    legs: Mapping[str, LegChain],
+    head: HeadChain,
+) -> dict[str, MassElement]:
+    """The structural parts as mass elements at this pose, by element name."""
+    local = structure_local_properties(description)
+    frames = structure_part_frames(pose, legs, head)
+    elements = {}
+    for part in structure_parts():
+        volume, centroid, second_moments = local[part.name]
+        origin, orientation = frames[part.name]
+        elements[part.element] = MassElement(
+            name=part.element,
+            kind="structure",
+            mass_kg=structural.density_kg_m3 * volume,
+            com_m=origin + orientation @ centroid,
+            material=structural.name,
+            leg=part.leg,
+            distal_level=part.distal_level,
+            notes=f"solid {part.name}.step",
+            inertia_kg_m2=structural.density_kg_m3 * (orientation @ second_moments @ orientation.T),
+        )
+    return elements
 
 
 def add_actuator_element(
@@ -922,10 +1076,7 @@ def build_mass_model_from_chains(
     structural = catalog.materials[catalog.structural_material]
     elastomer = catalog.materials[catalog.elastomer_material]
 
-    body_width = 2.0 * g.body_half_width
-    front_body_com = 0.5 * (pose.pitch_joint + pose.front_mid)
-    rear_body_com = 0.5 * (pose.yaw_joint + pose.rear_mid)
-    waist_com = 0.5 * (pose.yaw_joint + pose.pitch_joint)
+    structure = structure_elements(description, structural, pose, legs, head)
 
     battery_com, battery_mount = mounted_payload_position(
         catalog.battery.placement_m,
@@ -935,48 +1086,9 @@ def build_mass_model_from_chains(
         description.viewer.body_z_m,
     )
     elements = [
-        MassElement(
-            name="front_body_shell",
-            kind="printed_structure",
-            mass_kg=box_mass(
-                structural,
-                float(np.linalg.norm(pose.front_mid - pose.pitch_joint)),
-                body_width,
-                assumptions.body_height_m,
-                assumptions.body_equivalent_fill_fraction,
-            ),
-            com_m=front_body_com,
-            material=structural.name,
-            notes="equivalent box shell/rib placeholder",
-        ),
-        MassElement(
-            name="rear_body_shell",
-            kind="printed_structure",
-            mass_kg=box_mass(
-                structural,
-                float(np.linalg.norm(pose.rear_mid - pose.yaw_joint)),
-                body_width,
-                assumptions.body_height_m,
-                assumptions.body_equivalent_fill_fraction,
-            ),
-            com_m=rear_body_com,
-            material=structural.name,
-            notes="equivalent box shell/rib placeholder",
-        ),
-        MassElement(
-            name="waist_link_shell",
-            kind="printed_structure",
-            mass_kg=box_mass(
-                structural,
-                g.waist_joint_spacing,
-                body_width,
-                assumptions.body_height_m,
-                assumptions.waist_equivalent_fill_fraction,
-            ),
-            com_m=waist_com,
-            material=structural.name,
-            notes="short yaw-pitch bridge placeholder",
-        ),
+        structure["front_body_shell"],
+        structure["rear_body_shell"],
+        structure["waist_link_shell"],
         MassElement(
             name=f"battery_{catalog.battery.name}",
             kind="battery",
@@ -1009,56 +1121,12 @@ def build_mass_model_from_chains(
     add_actuator_element(elements, catalog, "waist_pitch", "waist_pitch_actuator", placements["waist_pitch"].center_m)
 
     for leg_name, chain in legs.items():
-        upper_len = description.viewer.links.upper_m
-        lower_len = description.viewer.links.lower_m
-        toe_len = description.viewer.links.distal_endpoint_m
         elements.extend(
             [
-                MassElement(
-                    name=f"{leg_name}_upper_link",
-                    kind="printed_structure",
-                    mass_kg=strut_mass(
-                        structural,
-                        upper_len,
-                        assumptions.leg_link_width_m,
-                        assumptions.leg_link_depth_m,
-                        assumptions.leg_equivalent_fill_fraction,
-                    ),
-                    com_m=0.5 * (chain.hip + chain.knee),
-                    material=structural.name,
-                    leg=leg_name,
-                    distal_level=1,
-                ),
-                MassElement(
-                    name=f"{leg_name}_lower_link",
-                    kind="printed_structure",
-                    mass_kg=strut_mass(
-                        structural,
-                        lower_len,
-                        assumptions.leg_link_width_m,
-                        assumptions.leg_link_depth_m,
-                        assumptions.leg_equivalent_fill_fraction,
-                    ),
-                    com_m=0.5 * (chain.knee + chain.toe_joint),
-                    material=structural.name,
-                    leg=leg_name,
-                    distal_level=2,
-                ),
-                MassElement(
-                    name=f"{leg_name}_toe_link",
-                    kind="printed_structure",
-                    mass_kg=strut_mass(
-                        structural,
-                        toe_len,
-                        assumptions.toe_link_width_m,
-                        assumptions.toe_link_depth_m,
-                        assumptions.toe_link_equivalent_fill_fraction,
-                    ),
-                    com_m=0.5 * (chain.toe_joint + chain.toe_endpoint),
-                    material=structural.name,
-                    leg=leg_name,
-                    distal_level=3,
-                ),
+                structure[f"{leg_name}_hip_cross"],
+                structure[f"{leg_name}_upper_link"],
+                structure[f"{leg_name}_lower_link"],
+                structure[f"{leg_name}_toe_link"],
                 MassElement(
                     name=f"{leg_name}_foot_pad",
                     kind="foot_pad",
@@ -1076,54 +1144,9 @@ def build_mass_model_from_chains(
             add_actuator_element(elements, catalog, joint_type, f"{leg_name}_{joint_type}_actuator",
                                  placements[f"{leg_name}_{joint_type}"].center_m, leg_name, level)
 
-    neck_len = float(np.linalg.norm(head.hinge - head.neck_origin))
-    upper_jaw_len = float(np.linalg.norm(head.upper_tip - head.upper_hinge))
-    lower_jaw_len = float(np.linalg.norm(head.lower_tip - head.lower_hinge))
     elements.extend(
-        [
-            MassElement(
-                name="neck_link",
-                kind="printed_structure",
-                mass_kg=strut_mass(
-                    structural,
-                    neck_len,
-                    assumptions.head_link_width_m,
-                    assumptions.head_link_depth_m,
-                    assumptions.head_equivalent_fill_fraction,
-                ),
-                com_m=0.5 * (head.neck_origin + head.hinge),
-                material=structural.name,
-                notes="head-claw neck placeholder",
-            ),
-            MassElement(
-                name="upper_claw_jaw",
-                kind="printed_structure",
-                mass_kg=strut_mass(
-                    structural,
-                    upper_jaw_len,
-                    assumptions.head_link_width_m,
-                    assumptions.head_link_depth_m,
-                    assumptions.head_equivalent_fill_fraction,
-                ),
-                com_m=0.5 * (head.upper_hinge + head.upper_tip),
-                material=structural.name,
-                notes="head-claw jaw placeholder",
-            ),
-            MassElement(
-                name="lower_claw_jaw",
-                kind="printed_structure",
-                mass_kg=strut_mass(
-                    structural,
-                    lower_jaw_len,
-                    assumptions.head_link_width_m,
-                    assumptions.head_link_depth_m,
-                    assumptions.head_equivalent_fill_fraction,
-                ),
-                com_m=0.5 * (head.lower_hinge + head.lower_tip),
-                material=structural.name,
-                notes="head-claw jaw placeholder",
-            ),
-        ]
+        structure[name]
+        for name in ("neck_link", "head_upper_hinge_mount", "head_lower_hinge_mount", "upper_claw_jaw", "lower_claw_jaw")
     )
     for joint in ("neck_yaw", "neck_pitch", "head_claw"):
         add_actuator_element(elements, catalog, joint, f"{joint}_actuator", placements[joint].center_m)
@@ -1230,6 +1253,10 @@ def front_yaw_elements(model: MassModel) -> list[MassElement]:
         "neck_yaw_actuator",
         "neck_pitch_actuator",
         "head_claw_actuator",
+        "front_left_hip_cross",
+        "front_right_hip_cross",
+        "head_upper_hinge_mount",
+        "head_lower_hinge_mount",
     }
     return [
         element
@@ -1247,6 +1274,10 @@ def front_pitch_elements(model: MassModel) -> list[MassElement]:
         "neck_yaw_actuator",
         "neck_pitch_actuator",
         "head_claw_actuator",
+        "front_left_hip_cross",
+        "front_right_hip_cross",
+        "head_upper_hinge_mount",
+        "head_lower_hinge_mount",
     }
     return [
         element
@@ -1317,7 +1348,7 @@ def estimate_torques(
             raw[f"{leg_name}_{joint_type}"] = (required, notes)
 
     # The head claw actuator is in the front trunk (tendon drive), so the neck does not carry it.
-    head_names = {"neck_link", "upper_claw_jaw", "lower_claw_jaw"}
+    head_names = {"neck_link", "upper_claw_jaw", "lower_claw_jaw", "head_upper_hinge_mount", "head_lower_hinge_mount"}
     claw_names = {"upper_claw_jaw", "lower_claw_jaw"}
     raw["neck_yaw"] = (
         inertia_torque(

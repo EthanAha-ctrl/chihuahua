@@ -54,7 +54,6 @@ def run_one(
         snapshot_path,
         run_dir,
         target_element_length_mm=element_length_mm,
-        uniform_radius_mm=args.uniform_radius_mm,
         ramp_ms=args.ramp_ms,
         duration_ms=args.duration_ms,
     )
@@ -134,7 +133,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--materials", type=Path, default=basic_motion.DEFAULT_MATERIALS_PATH)
     parser.add_argument("--actuators", type=Path, default=basic_motion.DEFAULT_ACTUATORS_PATH)
     parser.add_argument("--batteries", type=Path, default=basic_motion.DEFAULT_BATTERIES_PATH)
-    parser.add_argument("--uniform-radius-mm", type=float, default=None)
     parser.add_argument("--ramp-ms", type=float, default=snapshot_fem.DEFAULT_RAMP_MS)
     parser.add_argument("--duration-ms", type=float, default=snapshot_fem.DEFAULT_DURATION_MS)
     return parser

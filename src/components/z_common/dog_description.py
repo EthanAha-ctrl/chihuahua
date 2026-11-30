@@ -99,6 +99,9 @@ class BuildDescription:
 
     structural_material: str
     elastomer_material: str
+    # Directory of the STEP solids of the structural parts, one file per part. It is the only
+    # source of the structure's geometry and mass properties.
+    structure_geometry_dir: Path
     actuators: dict[str, str]
     battery_name: str
     battery_mount: Mapping[str, Any]
@@ -344,7 +347,7 @@ def _required_string(parent: Mapping[str, Any], key: str, label: str) -> str:
     return value.strip()
 
 
-def _load_build(data: Mapping[str, Any]) -> BuildDescription:
+def _load_build(data: Mapping[str, Any], base_dir: Path) -> BuildDescription:
     build = _required_mapping(data, "build", "description")
     actuators = _required_mapping(build, "actuators", "build")
     battery = _required_mapping(build, "battery", "build")
@@ -359,6 +362,7 @@ def _load_build(data: Mapping[str, Any]) -> BuildDescription:
     return BuildDescription(
         structural_material=_required_string(build, "structural_material", "build"),
         elastomer_material=_required_string(build, "elastomer_material", "build"),
+        structure_geometry_dir=(base_dir / _required_string(build, "structure_geometry", "build")).resolve(),
         actuators={str(joint): _required_string(actuators, joint, "build.actuators") for joint in actuators},
         battery_name=_required_string(battery, "name", "build.battery"),
         battery_mount={"mount_frame": _required_string(battery, "mount_frame", "build.battery"),
@@ -383,7 +387,7 @@ def load_dog_description(path: Path = DEFAULT_DESCRIPTION_PATH) -> DogDescriptio
         viewer=_load_viewer(data),
         joint_ranges=_load_joint_ranges(data),
         sources=sources,
-        build=_load_build(data),
+        build=_load_build(data, path.parent),
     )
 
 

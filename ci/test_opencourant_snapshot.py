@@ -11,6 +11,7 @@ from src.components.b_mujoco_sim import fem_snapshot
 from src.components.c_fem import opencourant_results as results
 from src.components.c_fem import opencourant_snapshot as snapshot_fem
 from src.components.c_fem import opencourant_solver as solver
+from src.components.z_common import rod_geometry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _TMP: tempfile.TemporaryDirectory | None = None
@@ -55,7 +56,8 @@ def installed_solver() -> Path | None:
 class SnapshotLoadSetTest(unittest.TestCase):
     def build(self, criterion: str, out_dir: Path, **options):
         description, catalog = inputs()
-        return snapshot_fem.build_snapshot_case(description, catalog, snapshot_paths()[criterion], out_dir, **options)
+        return snapshot_fem.build_snapshot_case(
+            description, catalog, snapshot_paths()[criterion], out_dir, **options)
 
     def test_load_set_is_in_equilibrium(self):
         for criterion in snapshot_fem.CRITERIA:
@@ -68,15 +70,21 @@ class SnapshotLoadSetTest(unittest.TestCase):
                 # Point masses carry no rotary inertia of their own; that is all the moment left over.
                 self.assertLess(float(np.linalg.norm(moment)), 0.1, criterion)
 
-    def test_loads_use_the_mujoco_masses_whatever_the_sections(self):
+    def test_sections_and_masses_come_from_the_same_step_rods(self):
         with tempfile.TemporaryDirectory() as tmp:
-            derived = self.build(snapshot_fem.CRITERIA[0], Path(tmp) / "derived")
-            uniform = self.build(snapshot_fem.CRITERIA[0], Path(tmp) / "uniform", uniform_radius_mm=12.0)
-            self.assertAlmostEqual(derived.deck.rod_model.total_mass_kg, derived.snapshot["total_mass_kg"], places=9)
-            for one, other in zip(derived.loads, uniform.loads):
-                self.assertEqual(one.node, other.node)
-                np.testing.assert_allclose(one.force_n, other.force_n, atol=1.0e-12)
-                np.testing.assert_allclose(one.moment_nm, other.moment_nm, atol=1.0e-12)
+            description, _catalog = inputs()
+            case = self.build(snapshot_fem.CRITERIA[0], Path(tmp))
+            self.assertEqual(case.geometry_dir, description.build.structure_geometry_dir)
+            self.assertEqual(case.sections, rod_geometry.read_sections(description))
+            # MuJoCo's masses, the load masses and the rods' own masses are one and the same.
+            self.assertAlmostEqual(case.deck.rod_model.total_mass_kg, case.snapshot["total_mass_kg"], places=9)
+            density_kg_mm3 = case.deck.material.density_kg_m3 * 1.0e-9
+            lengths = {}
+            for item in case.deck.members:
+                lengths[item.member.name] = lengths.get(item.member.name, 0.0) + item.length_mm
+            for member in case.deck.rod_model.members:
+                rod_mass = density_kg_mm3 * case.sections[member.name].area_mm2 * lengths[member.name]
+                self.assertAlmostEqual(member.mass_kg, rod_mass, places=7, msg=member.name)
 
     def test_load_set_reproduces_the_joint_torques_of_mujoco(self):
         # Joint torques are not applied; the ground and inertial loads must already imply them.
@@ -113,8 +121,24 @@ class SnapshotLoadSetTest(unittest.TestCase):
             again = snapshot_fem.load_case_from_run_dir(Path(tmp), description, catalog)
             self.assertEqual(again.deck.node_ids, case.deck.node_ids)
             self.assertEqual(again.duration_ms, 60.0)
+            # The reload reads the rods kept in the run directory.
+            self.assertEqual(again.geometry_dir, Path(tmp) / snapshot_fem.GEOMETRY_COPY_NAME)
+            self.assertEqual(len(list(again.geometry_dir.glob("*.step"))), len(case.deck.rod_model.members))
+            self.assertEqual(again.sections, case.sections)
             for one, other in zip(case.loads, again.loads):
                 np.testing.assert_allclose(one.force_n, other.force_n, atol=1.0e-12)
+
+    def test_run_of_another_geometry_is_not_reloaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = self.build(snapshot_fem.CRITERIA[1], Path(tmp))
+            snapshot_fem.write_case(case)
+            kept = Path(tmp) / snapshot_fem.GEOMETRY_COPY_NAME / "front_left_toe.step"
+            kept.write_bytes(kept.read_bytes() + b"\n")
+            description, catalog = inputs()
+            with self.assertRaises(ValueError) as raised:
+                snapshot_fem.load_case_from_run_dir(Path(tmp), description, catalog)
+            self.assertIn("front_left_toe.step", str(raised.exception))
+            self.assertIn("has changed since this run", str(raised.exception))
 
     def tampered(self, tmp: Path, change) -> Path:
         snapshot = copy.deepcopy(json.loads(snapshot_paths()[snapshot_fem.CRITERIA[0]].read_text(encoding="utf-8")))
@@ -130,7 +154,8 @@ class SnapshotLoadSetTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             description, catalog = inputs()
             with self.assertRaises(ValueError) as raised:
-                snapshot_fem.build_snapshot_case(description, catalog, self.tampered(Path(tmp), stretch), Path(tmp))
+                snapshot_fem.build_snapshot_case(
+                    description, catalog, self.tampered(Path(tmp), stretch), Path(tmp))
             self.assertIn("front_left_toe", str(raised.exception))
 
     def test_contact_between_robot_parts_is_rejected(self):
@@ -140,7 +165,8 @@ class SnapshotLoadSetTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             description, catalog = inputs()
             with self.assertRaises(ValueError) as raised:
-                snapshot_fem.build_snapshot_case(description, catalog, self.tampered(Path(tmp), touch), Path(tmp))
+                snapshot_fem.build_snapshot_case(
+                    description, catalog, self.tampered(Path(tmp), touch), Path(tmp))
             self.assertIn("not mapped to FEM loads", str(raised.exception))
 
     def test_missing_snapshot_names_the_command_that_writes_it(self):

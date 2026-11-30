@@ -4,18 +4,17 @@
 The deck's `/TH` groups are named by the constants below. Solver units are kg, mm, ms, so
 forces are in kN, moments in kN·mm and stresses in kN/mm²; stresses are returned in MPa.
 
-Section stresses assume the deck's solid circular sections:
+Section stresses use each member's circular section, solid or hollow, with outer radius r:
 
 - normal stress at the outer fibre: F1/A ± sqrt(M2² + M3²)·r/I, the larger magnitude;
 - shear stress: torsion at the outer fibre, M1·r/J with J = 2I, plus the transverse shear
-  peak of a solid circle, (4/3)·sqrt(F2² + F3²)/A. The two peaks sit at different points of
-  the section, so their sum is an upper bound.
+  peak k·sqrt(F2² + F3²)/A, where k is 4/3 for a solid circle and rises to 2 for a thin
+  tube. The two peaks sit at different points of the section, so their sum is an upper bound.
 """
 
 from __future__ import annotations
 
 import csv
-import math
 import re
 from pathlib import Path
 
@@ -96,7 +95,8 @@ def beam_element_key(item: beam_deck.BeamDeckMember) -> str:
 
 
 def element_radius_mm(item: beam_deck.BeamDeckMember) -> float:
-    return math.sqrt(max(item.area_mm2, 1.0e-12) / math.pi)
+    """Outer radius of the element's section, where bending and torsion stresses peak."""
+    return item.section.outer_radius_mm
 
 
 def parse_beam_resultant_history(t01_csv: Path, deck: beam_deck.BeamDeck) -> dict[str, dict[str, np.ndarray]]:
@@ -120,10 +120,10 @@ def normal_stress_history(
     stresses_mpa: dict[str, np.ndarray] = {}
     for item in deck.members:
         values = resultants[beam_element_key(item)]
-        axial = values["F1"] / max(item.area_mm2, 1.0e-12)
+        axial = values["F1"] / item.area_mm2
         bending = element_radius_mm(item) * np.sqrt(
-            (values["M2"] / max(item.iyy_mm4, 1.0e-12)) ** 2
-            + (values["M3"] / max(item.izz_mm4, 1.0e-12)) ** 2
+            (values["M2"] / item.iyy_mm4) ** 2
+            + (values["M3"] / item.izz_mm4) ** 2
         )
         tension, compression = axial + bending, axial - bending
         governing = np.where(np.abs(tension) >= np.abs(compression), tension, compression)
@@ -139,8 +139,8 @@ def shear_stress_history(
     stresses_mpa: dict[str, np.ndarray] = {}
     for item in deck.members:
         values = resultants[beam_element_key(item)]
-        torsion = np.abs(values["M1"]) * element_radius_mm(item) / max(item.ixx_mm4, 1.0e-12)
-        transverse = (4.0 / 3.0) * np.hypot(values["F2"], values["F3"]) / max(item.area_mm2, 1.0e-12)
+        torsion = np.abs(values["M1"]) * element_radius_mm(item) / item.ixx_mm4
+        transverse = item.section.transverse_shear_factor * np.hypot(values["F2"], values["F3"]) / item.area_mm2
         stresses_mpa[beam_element_key(item)] = (torsion + transverse) * RADIOSS_FORCE_UNIT_TO_N
     return stresses_mpa
 

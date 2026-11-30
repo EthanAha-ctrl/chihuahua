@@ -6,6 +6,7 @@ uses it for geometry and payload sites; the FEM component builds its deck from i
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -80,28 +81,17 @@ class RodModel:
 
 
 def structural_source_to_member_name(element_name: str) -> str | None:
-    structural_links = {
-        "front_body_shell": "front_body_spine",
-        "rear_body_shell": "rear_body_spine",
-        "waist_link_shell": "waist_yaw_pitch",
-        "neck_link": "head_neck",
-        "upper_claw_jaw": "head_upper_jaw",
-        "lower_claw_jaw": "head_lower_jaw",
-    }
-    if element_name in structural_links:
-        return structural_links[element_name]
-    for leg_name in LEG_ORDER:
-        prefix = f"{leg_name}_"
-        if element_name == f"{prefix}upper_link":
-            return f"{leg_name}_upper"
-        if element_name == f"{prefix}lower_link":
-            return f"{leg_name}_lower"
-        if element_name == f"{prefix}toe_link":
-            return f"{leg_name}_toe"
-    return None
+    """The rod member a structural mass element spans; each structural part is one member."""
+    members = {part.element: part.name for part in basic_motion.structure_parts()}
+    return members.get(element_name)
 
 
-def build_whole_body_rod_model(model: basic_motion.MassModel) -> RodModel:
+def rod_topology(
+    pose: basic_motion.BodyPose,
+    legs: Mapping[str, basic_motion.LegChain],
+    head: basic_motion.HeadChain,
+) -> tuple[dict[str, RodNode], dict[str, RodMember], list[str]]:
+    """Nodes and massless members of the rod graph at a pose, and the zero-length members left out."""
     nodes: dict[str, RodNode] = {}
     members: dict[str, RodMember] = {}
     skipped: list[str] = []
@@ -136,20 +126,18 @@ def build_whole_body_rod_model(model: basic_motion.MassModel) -> RodModel:
             nominal_radius_m=nominal_radius_m,
         )
 
-    pose = model.pose
     add_node("waist_yaw", pose.yaw_joint, "waist_joint")
     add_node("waist_pitch", pose.pitch_joint, "waist_joint")
     add_node("front_mid", pose.front_mid, "body_centerline")
     add_node("rear_mid", pose.rear_mid, "body_centerline")
 
     for leg_name in LEG_ORDER:
-        chain = model.legs[leg_name]
+        chain = legs[leg_name]
         add_node(f"{leg_name}_hip", chain.hip, "hip")
         add_node(f"{leg_name}_knee", chain.knee, "knee")
         add_node(f"{leg_name}_toe_joint", chain.toe_joint, "toe_joint")
         add_node(f"{leg_name}_toe_endpoint", chain.toe_endpoint, "toe_endpoint", contact_candidate=True)
 
-    head = model.head
     add_node("head_hinge", head.hinge, "head")
     add_node("head_upper_hinge", head.upper_hinge, "head")
     add_node("head_lower_hinge", head.lower_hinge, "head")
@@ -203,7 +191,11 @@ def build_whole_body_rod_model(model: basic_motion.MassModel) -> RodModel:
     add_member("head_lower_hinge_mount", "head_hinge", "head_lower_hinge", "head", "solver hinge mount split", 0.003)
     add_member("head_upper_jaw", "head_upper_hinge", "head_upper_tip", "head", "viewer upper jaw", 0.004)
     add_member("head_lower_jaw", "head_lower_hinge", "head_lower_tip", "head", "viewer lower jaw", 0.004)
+    return nodes, members, skipped
 
+
+def build_whole_body_rod_model(model: basic_motion.MassModel) -> RodModel:
+    nodes, members, skipped = rod_topology(model.pose, model.legs, model.head)
     member_masses = {name: 0.0 for name in members}
     lumped_masses: list[LumpedMass] = []
     node_names = list(nodes)
@@ -215,7 +207,7 @@ def build_whole_body_rod_model(model: basic_motion.MassModel) -> RodModel:
 
     for element in model.elements:
         member_name = structural_source_to_member_name(element.name)
-        if element.kind == "printed_structure" and member_name is not None and member_name in member_masses:
+        if element.kind == "structure" and member_name is not None and member_name in member_masses:
             member_masses[member_name] += element.mass_kg
             continue
         lumped_masses.append(

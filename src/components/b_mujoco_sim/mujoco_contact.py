@@ -494,6 +494,14 @@ def mass_element_body_name(element: basic_motion.MassElement) -> str:
         "head_claw_actuator": "waist_pitch_body",
         "upper_claw_jaw": "head_upper_jaw_body",
         "lower_claw_jaw": "head_lower_jaw_body",
+        # The hinge mounts are fixed to the neck link; head_hinge_body is a massless frame on it.
+        "head_upper_hinge_mount": "neck_pitch_body",
+        "head_lower_hinge_mount": "neck_pitch_body",
+        # The hip cross-links are part of the trunk halves.
+        "front_left_hip_cross": "waist_pitch_body",
+        "front_right_hip_cross": "waist_pitch_body",
+        "rear_left_hip_cross": "robot_free_root",
+        "rear_right_hip_cross": "robot_free_root",
     }
     if element.name in fixed_body_names:
         return fixed_body_names[element.name]
@@ -557,6 +565,9 @@ def mass_element_inertial_values(
     for element in elements:
         r = element.com_m - origin - local_com
         inertia += element.mass_kg * (float(np.dot(r, r)) * np.eye(3) - np.outer(r, r))
+        if element.inertia_kg_m2 is not None:
+            # A structural part's own inertia, from its solid; the body frame is world-aligned here.
+            inertia += element.inertia_kg_m2
     # Point masses in one plane give Iyy == Ixx + Izz exactly, and one on a line gives a zero
     # axis; rounding in the XML then violates MuJoCo's A + B >= C check. Each element has
     # finite extent, so a 1 mm radius of gyration is added on every axis.

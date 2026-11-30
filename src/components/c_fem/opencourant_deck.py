@@ -12,7 +12,7 @@ import argparse
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 import numpy as np
 import yaml
@@ -21,13 +21,13 @@ from PIL import Image
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, load_dog_description
 from src.components.z_common import mass_model as basic_motion
 from src.components.c_fem import opencourant_solver as solver
+from src.components.z_common import rod_geometry
 from src.components.c_fem import rod_model as rods
+from src.components.z_common.structure_geometry import Section
 RUN_NAME = "fem_whole_body_beam"
 RADIOSS_LENGTH_SCALE = 1000.0
 RADIOSS_DENSITY_SCALE = 1.0e-9
 RADIOSS_MODULUS_SCALE = 1.0e-9
-MIN_CONNECTOR_RADIUS_MM = 0.5
-DEFAULT_UNIFORM_RADIUS_MM = 8.0
 
 
 @dataclass(frozen=True)
@@ -61,14 +61,29 @@ class BeamDeckMember:
     node_a_id: int
     node_b_id: int
     length_mm: float
-    area_mm2: float
-    iyy_mm4: float
-    izz_mm4: float
-    ixx_mm4: float
+    section: Section
+    # Mass of this element's solid at the material density; the deck's own inertia.
     structural_mass_kg: float
+    # This element's share of the member's mass in the mass model; what the loads use.
     source_mass_kg: float
     node_a_name: str = ""
     node_b_name: str = ""
+
+    @property
+    def area_mm2(self) -> float:
+        return self.section.area_mm2
+
+    @property
+    def iyy_mm4(self) -> float:
+        return self.section.bending_inertia_mm4
+
+    @property
+    def izz_mm4(self) -> float:
+        return self.section.bending_inertia_mm4
+
+    @property
+    def ixx_mm4(self) -> float:
+        return self.section.polar_inertia_mm4
 
 
 @dataclass(frozen=True)
@@ -87,8 +102,6 @@ class BeamDeck:
     node_xyz_m: dict[str, np.ndarray] = field(default_factory=dict)
     node_interpolations: dict[str, tuple[str, str, float]] = field(default_factory=dict)
     target_element_length_mm: float | None = None
-    use_nominal_radius_for_massless_members: bool = False
-    uniform_radius_mm: float | None = None
 
 
 def fmt(value: float) -> str:
@@ -113,49 +126,19 @@ def sanitize_title(value: str, limit: int = 80) -> str:
     return "".join(allowed)[:limit] or "unnamed"
 
 
-def circular_section_from_area(area_mm2: float) -> tuple[float, float, float]:
-    radius2 = max(area_mm2, 1.0e-12) / math.pi
-    i_bending = math.pi * radius2 * radius2 / 4.0
-    i_torsion = 2.0 * i_bending
-    return i_bending, i_bending, i_torsion
-
-
-def member_area_mm2(
-    member: rods.RodMember,
-    length_mm: float,
-    density_kg_mm3: float,
-    use_nominal_radius_for_massless_members: bool = False,
-    uniform_radius_mm: float | None = None,
-) -> tuple[float, float]:
-    if uniform_radius_mm is not None:
-        radius_mm = max(float(uniform_radius_mm), MIN_CONNECTOR_RADIUS_MM)
-        area = math.pi * radius_mm * radius_mm
-        structural_mass = density_kg_mm3 * area * length_mm
-        return area, structural_mass
-
-    if member.mass_kg > 0.0 and length_mm > 0.0 and density_kg_mm3 > 0.0:
-        area = member.mass_kg / (density_kg_mm3 * length_mm)
-        return area, member.mass_kg
-
-    if use_nominal_radius_for_massless_members:
-        radius_mm = max(MIN_CONNECTOR_RADIUS_MM, member.nominal_radius_m * RADIOSS_LENGTH_SCALE)
-    else:
-        radius_mm = MIN_CONNECTOR_RADIUS_MM
-    area = math.pi * radius_mm * radius_mm
-    structural_mass = density_kg_mm3 * area * length_mm
-    return area, structural_mass
-
-
 def build_beam_deck(
     rod_model: rods.RodModel,
     out_dir: Path,
     run_name: str = RUN_NAME,
     target_element_length_mm: float | None = None,
-    use_nominal_radius_for_massless_members: bool = False,
-    uniform_radius_mm: float | None = None,
     *,
     material: StructuralMaterial,
+    sections: Mapping[str, Section],
 ) -> BeamDeck:
+    """Mesh the rod graph into beam elements; `sections` gives every member its section."""
+    names = {member.name for member in rod_model.members}
+    if set(sections) != names:
+        raise ValueError(f"sections differ from the rod graph members: {sorted(names ^ set(sections))}")
     out_dir.mkdir(parents=True, exist_ok=True)
     by_name = {node.name: node.xyz_m for node in rod_model.nodes}
     node_ids: dict[str, int] = {}
@@ -182,14 +165,8 @@ def build_beam_deck(
         segment_count = 1
         if target_element_length_mm is not None and target_element_length_mm > 0.0:
             segment_count = max(1, int(math.ceil(length_mm / target_element_length_mm)))
-        area, structural_mass = member_area_mm2(
-            member,
-            length_mm,
-            density_kg_mm3,
-            use_nominal_radius_for_massless_members,
-            uniform_radius_mm,
-        )
-        iyy, izz, ixx = circular_section_from_area(area)
+        section = sections[member.name]
+        structural_mass = density_kg_mm3 * section.area_mm2 * length_mm
         previous_node_name = member.node_a
         for segment_idx in range(1, segment_count + 1):
             t = segment_idx / segment_count
@@ -211,10 +188,7 @@ def build_beam_deck(
                     node_a_id=node_ids[previous_node_name],
                     node_b_id=node_ids[next_node_name],
                     length_mm=length_mm / segment_count,
-                    area_mm2=area,
-                    iyy_mm4=iyy,
-                    izz_mm4=izz,
-                    ixx_mm4=ixx,
+                    section=section,
                     structural_mass_kg=structural_mass / segment_count,
                     source_mass_kg=member.mass_kg / segment_count,
                     node_a_name=previous_node_name,
@@ -243,8 +217,6 @@ def build_beam_deck(
         node_xyz_m=node_xyz_m,
         node_interpolations=node_interpolations,
         target_element_length_mm=target_element_length_mm,
-        use_nominal_radius_for_massless_members=use_nominal_radius_for_massless_members,
-        uniform_radius_mm=uniform_radius_mm,
     )
 
 
@@ -409,15 +381,7 @@ def summary_dict(deck: BeamDeck) -> dict[str, Any]:
             },
         },
         "lumped_mass_policy": "ADMAS/5 masses are attached to nearest rod graph nodes; exact payload COM nodes are not introduced yet.",
-        "beam_section_radius_policy": (
-            f"All beam elements use a uniform circular radius of {deck.uniform_radius_mm:g} mm."
-            if deck.uniform_radius_mm is not None
-            else (
-                "Mass-carrying rods derive area from source mass and length; zero-mass connector rods use their rod-model nominal radius."
-                if deck.use_nominal_radius_for_massless_members
-                else f"Mass-carrying rods derive area from source mass and length; zero-mass connector rods use the minimum {MIN_CONNECTOR_RADIUS_MM} mm radius."
-            )
-        ),
+        "beam_section_policy": "Every member's circular section is given by the caller, measured from its STEP rod.",
         "elementization_policy": (
             f"Members are split to target {deck.target_element_length_mm:g} mm beam elements."
             if deck.target_element_length_mm
@@ -470,13 +434,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--waist-pitch-deg", type=float, default=None)
     parser.add_argument("--out-dir", type=Path, default=Path("artifacts/fem/opencourant_beam_deck"))
     parser.add_argument("--target-element-length-mm", type=float, default=None)
-    parser.add_argument("--use-nominal-radius-for-massless-members", action="store_true")
-    parser.add_argument(
-        "--uniform-radius-mm",
-        type=float,
-        default=None,
-        help="Use one circular beam radius for every rod member, overriding mass-derived and nominal radii.",
-    )
     parser.add_argument("--no-gif", action="store_true")
     parser.add_argument("--frames", type=int, default=36)
     parser.add_argument("--duration-ms", type=int, default=65)
@@ -498,14 +455,14 @@ def main(argv: Iterable[str] | None = None) -> int:
         args.waist_pitch_deg,
     )
     rod_model = rods.build_whole_body_rod_model(source_model)
+    # The sections come from the STEP rods the body description names.
     deck = build_beam_deck(
         rod_model,
         args.out_dir,
         args.run_name,
         args.target_element_length_mm,
-        args.use_nominal_radius_for_massless_members,
-        args.uniform_radius_mm,
         material=structural_material(catalog),
+        sections=rod_geometry.read_sections(description),
     )
     write_deck(deck, make_gif=not args.no_gif, frames=args.frames, duration_ms=args.duration_ms)
 

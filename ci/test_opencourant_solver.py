@@ -64,7 +64,8 @@ class OpenCourantSolverPlatformTest(unittest.TestCase):
 class OpenCourantSolveTest(unittest.TestCase):
     def test_whole_body_beam_deck_solves_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(opencourant_deck.main(["--out-dir", tmp, "--no-gif", "--solve"]), 0)
+            self.assertEqual(opencourant_deck.main(
+                ["--out-dir", tmp, "--no-gif", "--solve"]), 0)
             run_dir = Path(tmp)
             self.assertIn("NORMAL TERMINATION", (run_dir / "engine.log").read_text(encoding="utf-8", errors="ignore"))
             header = (run_dir / f"{opencourant_deck.RUN_NAME}T01.csv").read_text(encoding="utf-8").splitlines()[0]

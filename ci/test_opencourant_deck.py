@@ -5,6 +5,7 @@ from pathlib import Path
 
 from src.components.z_common import mass_model
 from src.components.c_fem import opencourant_deck as opencourant_deck
+from src.components.z_common import rod_geometry
 from src.components.c_fem import rod_model as rod_model
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,8 +21,10 @@ class FemOpenCourantDeckTest(unittest.TestCase):
         )
         source = rod_model.build_basic_motion_model(description, catalog, "deck_test", 0.0, 0.0)
         rods = rod_model.build_whole_body_rod_model(source)
+        material = opencourant_deck.structural_material(catalog)
         deck = opencourant_deck.build_beam_deck(
-            rods, out_dir, "deck_test_beam", material=opencourant_deck.structural_material(catalog))
+            rods, out_dir, "deck_test_beam", material=material,
+            sections=rod_geometry.read_sections(description))
         opencourant_deck.write_deck(deck, make_gif=False, frames=1, duration_ms=65)
         return deck
 
@@ -55,12 +58,23 @@ class FemOpenCourantDeckTest(unittest.TestCase):
             self.assertFalse(state["support_reactions_applied"])
             self.assertFalse(state["load_cases_applied"])
 
-    def test_deck_mass_matches_basic_motion_closely(self):
+    def test_deck_mass_is_the_mass_model_mass(self):
         with tempfile.TemporaryDirectory() as tmp:
             deck = self.build_deck(Path(tmp))
             source_mass = deck.rod_model.source_model.total_mass_kg
             deck_mass = opencourant_deck.deck_mass_kg(deck)
-            self.assertLess(abs(deck_mass - source_mass), 0.001)
+            # The rods are the solids the mass model took its structural masses from.
+            self.assertAlmostEqual(deck_mass, source_mass, places=9)
+
+    def test_every_member_needs_a_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            deck = self.build_deck(Path(tmp))
+            sections = {item.member.name: item.section for item in deck.members}
+            sections.pop("front_left_toe")
+            with self.assertRaises(ValueError) as raised:
+                opencourant_deck.build_beam_deck(
+                    deck.rod_model, Path(tmp), "incomplete", material=deck.material, sections=sections)
+            self.assertIn("front_left_toe", str(raised.exception))
 
 
 if __name__ == "__main__":

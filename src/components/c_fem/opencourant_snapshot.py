@@ -25,6 +25,7 @@ import argparse
 import csv
 import dataclasses
 import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -38,12 +39,15 @@ from src.components.c_fem import opencourant_deck as beam_deck
 from src.components.c_fem import opencourant_plot as plot
 from src.components.c_fem import opencourant_results as results
 from src.components.c_fem import opencourant_solver as solver
+from src.components.z_common import rod_geometry
+from src.components.z_common.structure_geometry import STEP_SUFFIX, Section
 from src.components.c_fem import rod_model as rods
 
 RUN_NAME = "fem_snapshot"
 SNAPSHOT_SCHEMA = "chihuahua-fem-snapshot/1"
 DEFAULT_OUT_ROOT = Path("artifacts/fem/snapshot")
 SNAPSHOT_COPY_NAME = "snapshot.json"
+GEOMETRY_COPY_NAME = "geometry"
 CASE_FILE_NAME = "opencourant_snapshot_case.yaml"
 LOADS_FILE_NAME = "snapshot_nodal_loads.csv"
 RESULTS_FILE_NAME = "opencourant_snapshot_results.yaml"
@@ -130,6 +134,8 @@ def material_strength(catalog: basic_motion.PhysicalCatalog) -> MaterialStrength
 @dataclass(frozen=True)
 class SnapshotCase:
     deck: beam_deck.BeamDeck
+    sections: dict[str, Section]
+    geometry_dir: Path
     strength: MaterialStrength
     snapshot: dict
     snapshot_path: Path
@@ -461,6 +467,7 @@ def case_summary(case: SnapshotCase) -> dict[str, Any]:
     snapshot = case.snapshot
     force, moment = load_resultant(case.deck, case.loads, CLAMP_NODE)
     contact_force, _contact_moment = load_resultant(case.deck, case.contact_loads, CLAMP_NODE)
+    members = {member.name: member for member in case.deck.rod_model.members}
     return {
         "snapshot": {
             "file": str(case.snapshot_path),
@@ -473,8 +480,6 @@ def case_summary(case: SnapshotCase) -> dict[str, Any]:
             "solver_nodes": len(case.deck.node_ids),
             "beam_elements": len(case.deck.members),
             "target_element_length_mm": case.deck.target_element_length_mm,
-            "uniform_radius_mm": case.deck.uniform_radius_mm,
-            "use_nominal_radius_for_massless_members": case.deck.use_nominal_radius_for_massless_members,
             # Mass behind the inertial loads: the rod graph's members and lumped masses.
             "loaded_mass_kg": float(case.deck.rod_model.total_mass_kg),
             "mujoco_mass_kg": float(snapshot["total_mass_kg"]),
@@ -482,6 +487,17 @@ def case_summary(case: SnapshotCase) -> dict[str, Any]:
             "material": dataclasses.asdict(case.deck.material),
             "ramp_ms": case.ramp_ms,
             "duration_ms": case.duration_ms,
+        },
+        "geometry": {
+            # The STEP rods the sections were measured from. The mass model takes the members'
+            # masses from the same solids, so loads and sections share one source.
+            "source": str(case.geometry_dir),
+            "structural_mass_kg": float(sum(member.mass_kg for member in members.values())),
+            "members": [
+                {"member": name, "outer_radius_mm": section.outer_radius_mm,
+                 "inner_radius_mm": section.inner_radius_mm, "mass_kg": float(members[name].mass_kg)}
+                for name, section in case.sections.items()
+            ],
         },
         "loads": {
             "contact_surfaces": [
@@ -515,24 +531,29 @@ def build_snapshot_case(
     out_dir: Path,
     run_name: str = RUN_NAME,
     target_element_length_mm: float = DEFAULT_ELEMENT_LENGTH_MM,
-    uniform_radius_mm: float | None = None,
     ramp_ms: float = DEFAULT_RAMP_MS,
     duration_ms: float = DEFAULT_DURATION_MS,
+    geometry_copy: Path | None = None,
 ) -> SnapshotCase:
+    """One snapshot as a load case on the body description's structure geometry.
+
+    `geometry_copy` is for reloading a written run only: it reads the sections from the STEP
+    rods that run kept, which are the ones its results belong to.
+    """
     if not 0.0 < ramp_ms < duration_ms:
         raise ValueError(f"need 0 < ramp ({ramp_ms} ms) < duration ({duration_ms} ms)")
     snapshot = load_snapshot(snapshot_path)
     reference = rods.build_whole_body_rod_model(
         rods.build_basic_motion_model(description, catalog, f"fem_snapshot_{snapshot['motion']}"))
+    geometry_dir = description.build.structure_geometry_dir if geometry_copy is None else geometry_copy
+    sections = rod_geometry.read_sections(description, geometry_dir)
     deck = beam_deck.build_beam_deck(
         posed_rod_model(reference, snapshot),
         out_dir,
         run_name,
         target_element_length_mm=target_element_length_mm,
-        # Massless connectors get their nominal radius: they carry the leg loads into the body.
-        use_nominal_radius_for_massless_members=True,
-        uniform_radius_mm=uniform_radius_mm,
         material=beam_deck.structural_material(catalog),
+        sections=sections,
     )
     # The inertial load of every mass is applied as an explicit force, so the static solution
     # does not depend on the deck's own masses. Leaving the lumped masses out of the deck
@@ -541,6 +562,8 @@ def build_snapshot_case(
     parts = build_load_parts(deck, snapshot)
     return SnapshotCase(
         deck=deck,
+        sections=sections,
+        geometry_dir=geometry_dir,
         strength=material_strength(catalog),
         snapshot=snapshot,
         snapshot_path=snapshot_path,
@@ -566,8 +589,15 @@ def write_case(case: SnapshotCase) -> None:
     write_snapshot_engine(case)
     write_loads_csv(case)
     out_dir = case.deck.starter_path.parent
-    # The run directory carries its own snapshot, so results can be reloaded from it alone.
+    # The run directory carries its own snapshot and geometry, so results can be reloaded from it alone.
     (out_dir / SNAPSHOT_COPY_NAME).write_text(json.dumps(case.snapshot, indent=1), encoding="utf-8")
+    geometry_copy = out_dir / GEOMETRY_COPY_NAME
+    if case.geometry_dir.resolve() != geometry_copy.resolve():
+        if geometry_copy.exists():
+            shutil.rmtree(geometry_copy)
+        geometry_copy.mkdir(parents=True)
+        for name in case.sections:
+            shutil.copy2(case.geometry_dir / f"{name}{STEP_SUFFIX}", geometry_copy / f"{name}{STEP_SUFFIX}")
     case.case_path.write_text(yaml.safe_dump(case_summary(case), sort_keys=False), encoding="utf-8")
 
 
@@ -576,7 +606,7 @@ def load_case_from_run_dir(
     description: Any,
     catalog: basic_motion.PhysicalCatalog,
 ) -> SnapshotCase:
-    """Rebuild the case of a written run directory from its own snapshot copy and case file."""
+    """Rebuild the case of a written run directory from its own snapshot, geometry and case file."""
     case_path = run_dir / CASE_FILE_NAME
     if not case_path.is_file():
         raise FileNotFoundError(
@@ -584,6 +614,16 @@ def load_case_from_run_dir(
             "`uv run python -m src.components.c_fem.opencourant_snapshot --solve`"
         )
     deck = yaml.safe_load(case_path.read_text(encoding="utf-8"))["deck"]
+    # The loads come from the mass model, which reads the body description's geometry. A run
+    # whose kept rods differ from it was computed for another structure.
+    geometry_copy = run_dir / GEOMETRY_COPY_NAME
+    current = description.build.structure_geometry_dir
+    changed = sorted(path.name for path in geometry_copy.glob(f"*{STEP_SUFFIX}")
+                     if not (current / path.name).is_file()
+                     or (current / path.name).read_bytes() != path.read_bytes())
+    if changed:
+        raise ValueError(f"{run_dir}: the structure geometry has changed since this run ({', '.join(changed)}); "
+                         "solve the case again")
     return build_snapshot_case(
         description,
         catalog,
@@ -591,9 +631,9 @@ def load_case_from_run_dir(
         run_dir,
         run_name=deck["run_name"],
         target_element_length_mm=deck["target_element_length_mm"],
-        uniform_radius_mm=deck["uniform_radius_mm"],
         ramp_ms=deck["ramp_ms"],
         duration_ms=deck["duration_ms"],
+        geometry_copy=geometry_copy,
     )
 
 
@@ -697,6 +737,8 @@ def print_case(case: SnapshotCase) -> None:
     print(f"snapshot: {snapshot['motion']} at t = {snapshot['time_s']:.3f} s ({criteria})")
     print(f"deck: {deck['solver_nodes']} nodes, {deck['beam_elements']} beam elements, "
           f"loads from {deck['loaded_mass_kg']:.4f} kg (MuJoCo {deck['mujoco_mass_kg']:.4f} kg)")
+    geometry = summary["geometry"]
+    print(f"geometry: {geometry['source']}, structural mass {geometry['structural_mass_kg']:.4f} kg")
     for item in loads["contact_surfaces"]:
         print(f"  ground force on {item['node']}: {item['force_magnitude_n']:.1f} N")
     print(f"load imbalance carried by the clamp at {CLAMP_NODE}: {loads['residual_force_magnitude_n']:.3g} N "
@@ -759,11 +801,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--actuators", type=Path, default=basic_motion.DEFAULT_ACTUATORS_PATH)
     parser.add_argument("--batteries", type=Path, default=basic_motion.DEFAULT_BATTERIES_PATH)
     parser.add_argument("--target-element-length-mm", type=float, default=DEFAULT_ELEMENT_LENGTH_MM)
-    parser.add_argument(
-        "--uniform-radius-mm", type=float, default=None,
-        help="Comparison only: one circular radius for every member instead of the mass-derived sections. "
-             "The deck mass then differs from MuJoCo's and the clamp carries the difference.",
-    )
     parser.add_argument("--ramp-ms", type=float, default=DEFAULT_RAMP_MS, help="Time over which the loads rise.")
     parser.add_argument("--duration-ms", type=float, default=DEFAULT_DURATION_MS, help="Solver end time.")
     parser.add_argument("--result-view", choices=("map", "3d", "both", "none"), default="map",
@@ -791,7 +828,6 @@ def main(argv: Iterable[str] | None = None) -> int:
             out_dir,
             run_name=args.run_name,
             target_element_length_mm=args.target_element_length_mm,
-            uniform_radius_mm=args.uniform_radius_mm,
             ramp_ms=args.ramp_ms,
             duration_ms=args.duration_ms,
         )

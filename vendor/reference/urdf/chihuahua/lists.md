@@ -109,6 +109,7 @@
 | joint_ranges_deg.head_claw.max_deg | 28.0 | number |
 | build.structural_material | sugar_maple | string |
 | build.elastomer_material | tpu_95a | string |
+| build.structure_geometry | structure | string |
 | build.actuators.waist_yaw | CubeMars AKE40-6 | string |
 | build.actuators.waist_pitch | CubeMars AKE40-6 | string |
 | build.actuators.front_hip_ab | Feetech STS3215 (12 V) | string |
