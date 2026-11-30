@@ -78,12 +78,12 @@ def main() -> None:
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         raise RuntimeError('This lock supports Linux x86_64 only')
     locations = {name: install(name, spec) for name, spec in config['tools'].items()}
-    radioss = locations['openradioss']
-    paths = [locations['uv'], radioss / 'exec', locations['paraview'] / 'bin']
-    libraries = [radioss / 'extlib/hm_reader/linux64', radioss / 'extlib/h3d/lib/linux64']
+    courant = locations['opencourant']
+    paths = [locations['uv'], courant / 'exec', locations['paraview'] / 'bin']
+    libraries = [courant / 'extlib/hm_reader/linux64', courant / 'extlib/h3d/lib/linux64']
     values = {
-        'OPENRADIOSS_PATH': str(radioss),
-        'RAD_CFG_PATH': str(radioss / 'hm_cfg_files'),
+        'OPENCOURANT_PATH': str(courant),
+        'RAD_CFG_PATH': str(courant / 'hm_cfg_files'),
         'RAD_H3D_PATH': str(libraries[1]),
         'OMP_STACKSIZE': '400m',
         'OMP_NUM_THREADS': '2',
@@ -106,13 +106,17 @@ def main() -> None:
                     raise RuntimeError(f'Missing system libraries for {binary}:\n{result.stdout}')
         if 'check' in spec:
             subprocess.run([str(locations[name] / spec['check'][0]), *spec['check'][1:]], env=env, check=True, timeout=60)
+    # pyproject.toml installs ai4animation from this submodule; uv sync fails without it.
+    subprocess.run(['git', 'submodule', 'update', '--init', '--depth', '1', 'reference/ai4animationpy'],
+                   cwd=ROOT, env=env, check=True)
     subprocess.run(['uv', 'sync', '--locked'], cwd=ROOT, env=env, check=True)
     subprocess.run(['uv', 'run', '--locked', 'python', '-c',
                     'import mujoco; m=mujoco.MjModel.from_xml_string("<mujoco><worldbody/></mujoco>"); mujoco.mj_step(m,mujoco.MjData(m))'],
                    cwd=ROOT, env=env, check=True)
     if sys.argv[1:]:
         subprocess.run(sys.argv[1:], cwd=ROOT, env=env, check=True)
-    print('Bootstrap complete. Activate tools: source .tools/env.sh', flush=True)
+    print('Bootstrap complete. FEM cases run with --solve and need no activation; '
+          'for manual solver calls: source .tools/env.sh', flush=True)
 
 
 if __name__ == '__main__':

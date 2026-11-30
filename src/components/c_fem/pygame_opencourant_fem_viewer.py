@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive pygame viewer for FEM OpenRadioss whole-body FEM results."""
+"""Interactive pygame viewer for FEM OpenCourant whole-body FEM results."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ except ModuleNotFoundError as exc:
 
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, load_dog_description
 from src.components.z_common import mass_model as basic_motion
-from src.components.c_fem import openradioss_periodic_motion as fem
-RUN_DIR_DEFAULT = Path("/mnt/s8t/openradioss/runs/chihuahua_fem_basic_motion_torque_replay_radius12_8mm")
+from src.components.c_fem import opencourant_periodic_motion as fem
+RUN_DIR_DEFAULT = Path("artifacts/fem/opencourant_periodic_motion")
 CMAP = colormaps["seismic"]
 Point2 = tuple[int, int]
 Color = tuple[int, int, int]
@@ -483,7 +483,7 @@ def draw_panel(screen: pygame.Surface, font: pygame.font.Font, small_font: pygam
     if data.element_stresses_mpa:
         max_stress = max(abs(float(values[state.frame_idx])) for values in data.element_stresses_mpa.values())
     lines = [
-        "OpenRadioss FEM pygame viewer",
+        "OpenCourant FEM pygame viewer",
         (
             f"frame {state.frame_idx + 1}/{len(data.global_history['time'])} | "
             f"t={time_ms:.3f} ms | disp={max_disp:.3f} mm | strain={max_strain:.3e}"
@@ -623,7 +623,7 @@ def load_summary_value(summary: dict[str, Any], key: str, fallback: Any) -> Any:
 
 
 def load_case(args: argparse.Namespace) -> fem.PeriodicMotionCase:
-    summary_path = args.run_dir / "openradioss_periodic_motion_summary.yaml"
+    summary_path = args.run_dir / "opencourant_periodic_motion_summary.yaml"
     summary: dict[str, Any] = {}
     if summary_path.is_file():
         import yaml
@@ -748,7 +748,7 @@ def run_viewer(args: argparse.Namespace) -> None:
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
     pygame.init()
-    pygame.display.set_caption("FEM OpenRadioss FEM viewer")
+    pygame.display.set_caption("FEM OpenCourant FEM viewer")
     screen = pygame.display.set_mode((args.width, args.height))
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("Menlo,Consolas,monospace", 24)
@@ -780,7 +780,7 @@ def run_viewer(args: argparse.Namespace) -> None:
                 running = False
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_p:
-                    screenshot_path = args.run_dir / "pygame_openradioss_fem_viewer_screenshot.png"
+                    screenshot_path = args.run_dir / "pygame_opencourant_fem_viewer_screenshot.png"
                 else:
                     running = handle_key(event, state, frame_count)
             elif event.type == pygame.MOUSEBUTTONDOWN:

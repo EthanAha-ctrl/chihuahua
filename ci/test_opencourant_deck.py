@@ -4,12 +4,12 @@ import re
 from pathlib import Path
 
 from src.components.z_common import mass_model
-from src.components.c_fem import openradioss_deck as openradioss_deck
+from src.components.c_fem import opencourant_deck as opencourant_deck
 from src.components.c_fem import rod_model as rod_model
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-class FemOpenRadiossDeckTest(unittest.TestCase):
+class FemOpenCourantDeckTest(unittest.TestCase):
     def build_deck(self, out_dir: Path):
         description = mass_model.load_dog_description(REPO_ROOT / "vendor/reference/urdf/chihuahua/lists.md")
         catalog = mass_model.load_catalog(
@@ -20,8 +20,8 @@ class FemOpenRadiossDeckTest(unittest.TestCase):
         )
         source = rod_model.build_basic_motion_model(description, catalog, "deck_test", 0.0, 0.0)
         rods = rod_model.build_whole_body_rod_model(source)
-        deck = openradioss_deck.build_beam_deck(rods, out_dir, "deck_test_beam")
-        openradioss_deck.write_deck(deck, make_gif=False, frames=1, duration_ms=65)
+        deck = opencourant_deck.build_beam_deck(rods, out_dir, "deck_test_beam")
+        opencourant_deck.write_deck(deck, make_gif=False, frames=1, duration_ms=65)
         return deck
 
     def test_generates_whole_body_beam_deck(self):
@@ -42,7 +42,7 @@ class FemOpenRadiossDeckTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             deck = self.build_deck(Path(tmp))
             starter = deck.starter_path.read_text(encoding="utf-8")
-            summary = openradioss_deck.summary_dict(deck)
+            summary = opencourant_deck.summary_dict(deck)
 
             for forbidden in ("/BCS", "/GRAV", "/CLOAD", "/LOAD", "/IMPDISP"):
                 self.assertNotIn(forbidden, starter)
@@ -58,7 +58,7 @@ class FemOpenRadiossDeckTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             deck = self.build_deck(Path(tmp))
             source_mass = deck.rod_model.source_model.total_mass_kg
-            deck_mass = openradioss_deck.deck_mass_kg(deck)
+            deck_mass = opencourant_deck.deck_mass_kg(deck)
             self.assertLess(abs(deck_mass - source_mass), 0.001)
 
 

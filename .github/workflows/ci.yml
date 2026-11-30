@@ -16,7 +16,5 @@ jobs:
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Fetch the ai4animationpy submodule
-        run: git submodule update --init --depth 1 reference/ai4animationpy
       - name: Install locked tools and run checks
         run: bash ci/bootstrap.sh uv run --locked python -m unittest discover -s ci

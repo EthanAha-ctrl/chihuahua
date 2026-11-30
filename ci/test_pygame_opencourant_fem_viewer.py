@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from src.components.c_fem import pygame_openradioss_fem_viewer as viewer
-class PygameOpenRadiossFemViewerTest(unittest.TestCase):
+from src.components.c_fem import pygame_opencourant_fem_viewer as viewer
+class PygameOpenCourantFemViewerTest(unittest.TestCase):
     def test_loads_and_interpolates_torque_replay_overlay_csv(self):
         with tempfile.TemporaryDirectory() as tmp:
             csv_path = Path(tmp) / "basic_motion_torque_replay_loads.csv"

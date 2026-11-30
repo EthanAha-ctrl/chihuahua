@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Run FEM OpenRadioss mesh convergence for the whole-body beam case."""
+"""Run FEM OpenCourant mesh convergence for the whole-body beam case."""
 
 from __future__ import annotations
 
 import argparse
 import csv
-import os
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -20,9 +18,10 @@ import yaml
 
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, load_dog_description
 from src.components.z_common import mass_model as basic_motion
-from src.components.c_fem import openradioss_periodic_motion as periodic
-DEFAULT_OPENRADIOSS_PATH = Path("/mnt/s8t/openradioss/latest-20260520/OpenRadioss")
-DEFAULT_OUT_ROOT = Path("/mnt/s8t/openradioss/runs/chihuahua_fem_mesh_convergence_radius12_native_beam")
+from src.components.c_fem import opencourant_periodic_motion as periodic
+from src.components.c_fem import opencourant_solver as solver
+
+DEFAULT_OUT_ROOT = Path("artifacts/fem/mesh_convergence_radius12_native_beam")
 
 
 @dataclass(frozen=True)
@@ -42,29 +41,6 @@ class ConvergenceResult:
     max_abs_stress_mpa: float
     hottest_element: str
 
-
-def run_command(command: list[str], cwd: Path, env: dict[str, str], log_path: Path) -> None:
-    with log_path.open("w", encoding="utf-8") as handle:
-        proc = subprocess.run(command, cwd=cwd, env=env, stdout=handle, stderr=subprocess.STDOUT, text=True)
-    if proc.returncode != 0:
-        raise RuntimeError(f"command failed ({proc.returncode}): {' '.join(command)}; see {log_path}")
-
-
-def openradioss_env(openradioss_path: Path) -> dict[str, str]:
-    env = os.environ.copy()
-    env["OPENRADIOSS_PATH"] = str(openradioss_path)
-    env["RAD_CFG_PATH"] = str(openradioss_path / "hm_cfg_files")
-    env["RAD_H3D_PATH"] = str(openradioss_path / "extlib/h3d/lib/linux64")
-    env.setdefault("OMP_STACKSIZE", "400m")
-    env.setdefault("OMP_NUM_THREADS", "2")
-    libs = [
-        str(openradioss_path / "extlib/hm_reader/linux64"),
-        str(openradioss_path / "extlib/h3d/lib/linux64"),
-    ]
-    if env.get("LD_LIBRARY_PATH"):
-        libs.append(env["LD_LIBRARY_PATH"])
-    env["LD_LIBRARY_PATH"] = ":".join(libs)
-    return env
 
 
 def build_case(args: argparse.Namespace, element_length_mm: float, run_dir: Path) -> periodic.PeriodicMotionCase:
@@ -92,20 +68,6 @@ def build_case(args: argparse.Namespace, element_length_mm: float, run_dir: Path
     return case
 
 
-def normal_termination(path: Path) -> bool:
-    text = path.read_text(encoding="utf-8", errors="ignore")
-    return "NORMAL TERMINATION" in text
-
-
-def engine_cycles(path: Path) -> int:
-    text = path.read_text(encoding="utf-8", errors="ignore")
-    marker = "TOTAL NUMBER OF CYCLES"
-    for line in reversed(text.splitlines()):
-        if marker in line:
-            return int(line.rsplit(":", 1)[1].strip())
-    return 0
-
-
 def summarize_case(case: periodic.PeriodicMotionCase, result_csv: Path, starter_log: Path, engine_log: Path) -> ConvergenceResult:
     global_history, displacements, reactions = periodic.parse_displacement_history(result_csv, case.deck.node_ids)
     stresses_mpa, strains = periodic.load_beam_resultant_strains(result_csv, case)
@@ -123,9 +85,9 @@ def summarize_case(case: periodic.PeriodicMotionCase, result_csv: Path, starter_
         solver_nodes=len(case.deck.node_ids),
         beam_elements=len(case.deck.members),
         beam_resultant_elements=len(strains),
-        starter_ok=normal_termination(starter_log),
-        engine_ok=normal_termination(engine_log),
-        engine_cycles=engine_cycles(engine_log),
+        starter_ok=solver.normal_termination(starter_log),
+        engine_ok=solver.normal_termination(engine_log),
+        engine_cycles=solver.engine_cycles(engine_log),
         frame_index=frame_index,
         time_ms=float(global_history["time"][frame_index]),
         max_displacement_mm=float(metrics["max_disp"][frame_index]),
@@ -187,25 +149,23 @@ def write_convergence_plot(results: list[ConvergenceResult], path: Path) -> None
     plt.close(fig)
 
 
-def run_one(args: argparse.Namespace, env: dict[str, str], element_length_mm: float) -> ConvergenceResult:
+def run_one(args: argparse.Namespace, opencourant_path: Path, element_length_mm: float) -> ConvergenceResult:
     label = f"{element_length_mm:g}mm".replace(".", "p")
     run_dir = args.out_root / f"element_{label}"
     case = build_case(args, element_length_mm, run_dir)
-
-    starter = Path(env["OPENRADIOSS_PATH"]) / "exec/starter_linux64_gf"
-    engine = Path(env["OPENRADIOSS_PATH"]) / "exec/engine_linux64_gf"
-    th_to_csv = Path(env["OPENRADIOSS_PATH"]) / "exec/th_to_csv_linux64_gf"
-
-    run_command([str(starter), "-i", case.deck.starter_path.name], run_dir, env, run_dir / "starter.log")
-    run_command([str(engine), "-i", case.deck.engine_path.name], run_dir, env, run_dir / "engine.log")
-    run_command([str(th_to_csv), f"{case.deck.run_name}T01"], run_dir, env, run_dir / "th_to_csv.log")
-    return summarize_case(case, run_dir / f"{case.deck.run_name}T01.csv", run_dir / "starter.log", run_dir / "engine.log")
+    solved = solver.solve(run_dir, case.deck.run_name, opencourant_path)
+    return summarize_case(case, solved.result_csv, solved.starter_log, solved.engine_log)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-root", type=Path, default=DEFAULT_OUT_ROOT)
-    parser.add_argument("--openradioss-path", type=Path, default=Path(os.environ.get("OPENRADIOSS_PATH", DEFAULT_OPENRADIOSS_PATH)))
+    parser.add_argument(
+        "--opencourant-path",
+        type=Path,
+        default=None,
+        help="OpenCourant root; default: $OPENCOURANT_PATH, then .tools/opencourant from ci/bootstrap.sh.",
+    )
     parser.add_argument("--element-lengths-mm", type=float, nargs="+", default=[8.0, 6.0, 4.0])
     parser.add_argument("--description", type=Path, default=DEFAULT_DESCRIPTION_PATH)
     parser.add_argument("--materials", type=Path, default=basic_motion.DEFAULT_MATERIALS_PATH)
@@ -227,10 +187,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: Iterable[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
-    env = openradioss_env(args.openradioss_path)
+    opencourant_path = solver.opencourant_path(args.opencourant_path)
     args.out_root.mkdir(parents=True, exist_ok=True)
 
-    results = [run_one(args, env, element_length_mm) for element_length_mm in args.element_lengths_mm]
+    results = [run_one(args, opencourant_path, element_length_mm) for element_length_mm in args.element_lengths_mm]
     write_summary_csv(results, args.out_root / "mesh_convergence_summary.csv")
     write_summary_yaml(results, args.out_root / "mesh_convergence_summary.yaml")
     write_convergence_plot(results, args.out_root / "mesh_convergence_summary.png")

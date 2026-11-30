@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Generate an OpenRadioss whole-body beam deck from the FEM rod graph.
+"""Generate an OpenCourant whole-body beam deck from the FEM rod graph.
 
-This is the first OpenRadioss deck export for the whole robot. It intentionally
+This is the first OpenCourant deck export for the whole robot. It intentionally
 stays topology-only: no gravity, no support reactions, no fixed feet, and no
 load cases are applied here.
 """
@@ -20,6 +20,7 @@ from PIL import Image
 
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, load_dog_description
 from src.components.z_common import mass_model as basic_motion
+from src.components.c_fem import opencourant_solver as solver
 from src.components.c_fem import rod_model as rods
 RUN_NAME = "fem_whole_body_beam"
 RADIOSS_LENGTH_SCALE = 1000.0
@@ -210,9 +211,9 @@ def build_beam_deck(
         admas_node_masses_kg=admas_node_masses,
         starter_path=out_dir / f"{run_name}_0000.rad",
         engine_path=out_dir / f"{run_name}_0001.rad",
-        summary_path=out_dir / "openradioss_beam_deck_summary.yaml",
-        poster_path=out_dir / "openradioss_whole_body_beam_deck_poster.png",
-        gif_path=out_dir / "openradioss_whole_body_beam_deck.gif",
+        summary_path=out_dir / "opencourant_beam_deck_summary.yaml",
+        poster_path=out_dir / "opencourant_whole_body_beam_deck_poster.png",
+        gif_path=out_dir / "opencourant_whole_body_beam_deck.gif",
         node_xyz_m=node_xyz_m,
         node_interpolations=node_interpolations,
         target_element_length_mm=target_element_length_mm,
@@ -230,7 +231,7 @@ def write_starter(deck: BeamDeck) -> None:
 
     lines: list[str] = [
         "#RADIOSS STARTER",
-        "# FEM whole-body OpenRadioss beam deck generated from rod_model.py.",
+        "# FEM whole-body OpenCourant beam deck generated from rod_model.py.",
         "# Topology-only: no gravity, no fixed feet, no support reaction, no load case.",
         "#---1----|----2----|----3----|----4----|----5----|----6----|----7----|----8----|----9----|---10----|",
         "/BEGIN",
@@ -332,10 +333,10 @@ def summary_dict(deck: BeamDeck) -> dict[str, Any]:
     source_com = rod.source_model.com_m
     deck_com = deck_com_m(deck)
     return {
-        "stage": "fem_openradioss_whole_body_beam_deck",
+        "stage": "fem_opencourant_whole_body_beam_deck",
         "run_name": deck.run_name,
         "source": "rod_model whole-body rod graph",
-        "openradioss_keywords": {
+        "opencourant_keywords": {
             "elements": "/BEAM",
             "property": "/PROP/TYPE3 (BEAM)",
             "part": "/PART",
@@ -362,7 +363,7 @@ def summary_dict(deck: BeamDeck) -> dict[str, Any]:
         "mass": {
             "basic_motion_source_total_mass_kg": float(rod.source_model.total_mass_kg),
             "rod_model_total_mass_kg": float(rod.total_mass_kg),
-            "openradioss_deck_total_mass_kg": float(deck_mass_kg(deck)),
+            "opencourant_deck_total_mass_kg": float(deck_mass_kg(deck)),
             "structural_beam_mass_kg": float(sum(item.structural_mass_kg for item in deck.members)),
             "admas_lumped_mass_kg": float(sum(deck.admas_node_masses_kg.values())),
         },
@@ -372,7 +373,7 @@ def summary_dict(deck: BeamDeck) -> dict[str, Any]:
                 "y": float(source_com[1]),
                 "z": float(source_com[2]),
             },
-            "openradioss_deck_admas_at_nodes": {
+            "opencourant_deck_admas_at_nodes": {
                 "x": float(deck_com[0]),
                 "y": float(deck_com[1]),
                 "z": float(deck_com[2]),
@@ -401,7 +402,7 @@ def summary_dict(deck: BeamDeck) -> dict[str, Any]:
         "starter_file": deck.starter_path.name,
         "engine_file": deck.engine_path.name,
         "notes": [
-            "This is a whole-body OpenRadioss deck, not a single-link or subassembly FEM route.",
+            "This is a whole-body OpenCourant deck, not a single-link or subassembly FEM route.",
             "No gravity, no fixed feet, no support reaction, and no external load are present in this export.",
             "The Engine file is a no-load smoke run file; useful for checking the deck survives Starter/Engine, not for design conclusions.",
         ],
@@ -419,8 +420,8 @@ def make_visualization(deck: BeamDeck, frames: int, duration_ms: int) -> None:
         phase = 0.0 if frames <= 1 else idx / (frames - 1)
         azim = -56.0 + 112.0 * phase
         elev = 24.0 + 7.0 * math.sin(2.0 * math.pi * phase)
-        images.append(rods.render_frame(deck.rod_model, elev=elev, azim=azim, title="OpenRadioss Whole-Body Beam Deck"))
-    poster = rods.render_frame(deck.rod_model, elev=27.0, azim=-42.0, title="OpenRadioss Whole-Body Beam Deck")
+        images.append(rods.render_frame(deck.rod_model, elev=elev, azim=azim, title="OpenCourant Whole-Body Beam Deck"))
+    poster = rods.render_frame(deck.rod_model, elev=27.0, azim=-42.0, title="OpenCourant Whole-Body Beam Deck")
     poster.save(deck.poster_path)
     images[0].save(deck.gif_path, save_all=True, append_images=images[1:], duration=duration_ms, loop=0)
 
@@ -443,7 +444,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-name", default=RUN_NAME)
     parser.add_argument("--waist-yaw-deg", type=float, default=None)
     parser.add_argument("--waist-pitch-deg", type=float, default=None)
-    parser.add_argument("--out-dir", type=Path, default=Path("artifacts/fem/openradioss_beam_deck"))
+    parser.add_argument("--out-dir", type=Path, default=Path("artifacts/fem/opencourant_beam_deck"))
     parser.add_argument("--target-element-length-mm", type=float, default=None)
     parser.add_argument("--use-nominal-radius-for-massless-members", action="store_true")
     parser.add_argument(
@@ -455,11 +456,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-gif", action="store_true")
     parser.add_argument("--frames", type=int, default=36)
     parser.add_argument("--duration-ms", type=int, default=65)
+    solver.add_solver_arguments(parser)
     return parser
 
 
 def main(argv: Iterable[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
+    # Fail before writing anything when --solve cannot find a usable solver.
+    opencourant_path = solver.opencourant_path(args.opencourant_path) if args.solve else None
     description = load_dog_description(args.description)
     catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries, **description.catalog_selection())
     source_model = rods.build_basic_motion_model(
@@ -480,7 +484,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     )
     write_deck(deck, make_gif=not args.no_gif, frames=args.frames, duration_ms=args.duration_ms)
 
-    print(f"wrote OpenRadioss whole-body beam deck to {args.out_dir}")
+    print(f"wrote OpenCourant whole-body beam deck to {args.out_dir}")
     print(f"starter: {deck.starter_path.name}")
     print(f"engine: {deck.engine_path.name}")
     print(f"rod graph nodes: {len(rod_model.nodes)}")
@@ -489,6 +493,10 @@ def main(argv: Iterable[str] | None = None) -> int:
     print(f"admas nodes: {len(deck.admas_node_masses_kg)}")
     print(f"deck mass kg: {deck_mass_kg(deck):.9g}")
     print("analysis state: topology only; no gravity, no fixed feet, no support reaction")
+    if args.solve:
+        solved = solver.solve(args.out_dir, args.run_name, opencourant_path)
+        print(f"OpenCourant: NORMAL TERMINATION, {solved.engine_cycles} cycles")
+        print(f"result csv: {solved.result_csv.name}")
     return 0
 
 

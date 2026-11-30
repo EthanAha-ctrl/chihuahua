@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 
 from src.components.z_common import mass_model
-from src.components.c_fem import openradioss_periodic_motion as periodic_motion
+from src.components.c_fem import opencourant_periodic_motion as periodic_motion
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-class FemOpenRadiossPeriodicMotionTest(unittest.TestCase):
+class FemOpenCourantPeriodicMotionTest(unittest.TestCase):
     def build_case(self, out_dir: Path, control_policy: str = "basic_motion-torque-replay"):
         description = mass_model.load_dog_description(REPO_ROOT / "vendor/reference/urdf/chihuahua/lists.md")
         catalog = mass_model.load_catalog(

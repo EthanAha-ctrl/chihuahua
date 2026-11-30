@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate a Kattappa-readable dashboard for the whole-body beam smoke run.
 
-The upper panel shows the OpenRadioss beam deck. The lower panels show T01 time
+The upper panel shows the OpenCourant beam deck. The lower panels show T01 time
 history. This script does not invent deformation: if the run has no load case,
 the dashboard shows zero energy and no displacement claim.
 """
@@ -202,7 +202,7 @@ def render_frame(
 
     draw_mesh_panel(ax_mesh, nodes, beams, admas)
     ax_mesh.set_title(
-        "OpenRadioss whole_body_beam | "
+        "OpenCourant whole_body_beam | "
         f"t={time[idx]:.5f} ms | mass={mass[idx]:.6f} kg | dt={dt[idx]:.5f} ms | no load",
         fontsize=12,
         pad=10,
@@ -270,8 +270,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = build_arg_parser().parse_args()
     out_dir = args.run_dir / "visualization"
-    output = args.output or out_dir / "openradioss_whole_body_beam_dashboard.gif"
-    poster = args.poster or out_dir / "openradioss_whole_body_beam_dashboard_poster.png"
+    output = args.output or out_dir / "opencourant_whole_body_beam_dashboard.gif"
+    poster = args.poster or out_dir / "opencourant_whole_body_beam_dashboard_poster.png"
     make_dashboard(args.run_dir, output, poster, max(1, args.frames), max(20, args.duration_ms))
     print(f"wrote {output}")
     print(f"wrote {poster}")

@@ -115,394 +115,186 @@ whole-robot FEM stress / deformation hot spot
 
 ---
 
-# FEM OpenRadioss First Light
+# FEM OpenCourant First Light
 
-整机结构，而是确认 FEM 的外部 solver 链路真的可用：
+本节记录 FEM 外部 solver 链路的安装、验证和运行方式：
 
 ```text
-download OpenRadioss
--> verify binary archive
--> run official Starter
--> run official Engine
--> convert time history to CSV
--> make a GIF from mesh + result history
+bash ci/bootstrap.sh
+-> verified OpenCourant archive in .tools/opencourant
+-> one command per case: deck -> Starter -> Engine -> T01 CSV -> GIF
 ```
 
-## Scope
+## Solver
 
-本实验使用官方 OpenRadioss release 和官方 tensile-test example。
+Solver 是 [OpenCourant](https://opencourant.org/)，即 OpenRadioss 的社区延续项目。
+Siemens 于 2026-10-01 终止 OpenRadioss 并删除了官方仓库；OpenCourant 由
+Rocky Enterprise Software Foundation 孵化，从最后一份公开快照继续开发，
+许可证为 AGPLv3。输入 deck 格式、`/BEAM` 等关键字、T01、H3D 和 A-file
+输出均沿用 Radioss 的格式。
 
-不把 solver 二进制、官方 example zip、H3D、restart、CSV 或 GIF 结果提交进
-repo。它们是本机 sandbox artifacts。
-
-官方 example deck 头部声明模型许可证为 `CC BY-NC 4.0`。不要把该模型当成
-本仓库自有资产。
-
-## Sources
-
-- OpenRadioss release:
-  `https://github.com/OpenCourant/extlib/releases/tag/upstream-latest-20260728-linux64`
-- Linux binary:
-  `https://github.com/OpenCourant/extlib/releases/download/upstream-latest-20260728-linux64/OpenRadioss_linux64.zip`
-- Official running docs:
-  `https://openradioss.atlassian.net/wiki/spaces/OPENRADIOSS/pages/19628079/Running+OpenRadioss`
-- Official tensile test page:
-  `https://openradioss.atlassian.net/wiki/spaces/OPENRADIOSS/pages/11075620/Tensile+Test`
-- Tensile test Section 1 zip:
-  `https://openradioss.atlassian.net/wiki/download/attachments/11075620/Tensile_Test_Section1.zip?api=v2`
-
-## Known-Good Versions
-
-Solver package (tensile results below are from the original `latest-20260520` run):
+版本、下载地址和 SHA256 只在 `ci/external-tools.toml` 一处锁定：
 
 ```text
-OpenRadioss tag: latest-20260728
-archive: OpenRadioss_linux64.zip
-sha256: 598ed7b2905a7bacc8d1781470c250ac79d7558c39ba962768edf3644644fe33
+OpenCourant tag: latest-20261011
+archive: OpenCourant_linux64.zip
+sha256: 6cb419677ca36d73acb96218cc0cf5e4f7d50494d9c7812ba27935e3c0f8ec94
+commit: cb760c206e346eff12161a2268b134ef9d48a4ef
 platform: Linux x86_64
-example: Tensile_Test_Section1.zip / 1_LAW2
 ```
 
-## Directory Layout
+- Source: `https://github.com/OpenCourant/OpenCourant`
+- Release: `https://github.com/OpenCourant/OpenCourant/releases/tag/latest-20261011`
 
-Use a sandbox outside this repository:
+## Install
 
 ```bash
-export OR_ROOT=/mnt/s8t/openradioss
-export OR_TAG=latest-20260728
-mkdir -p "$OR_ROOT/downloads" "$OR_ROOT/runs"
+bash ci/bootstrap.sh
 ```
 
-Expected layout after the steps below:
+这一条命令完成全部准备工作，可重复执行：
+
+- 下载 `ci/external-tools.toml` 锁定的 uv、OpenCourant、ParaView，逐个校验
+  SHA256 后解压到 `.tools/`；校验失败立即停止。
+- 用 `ldd` 检查 solver 二进制依赖的系统库。
+- 初始化 `reference/ai4animationpy` submodule，执行 `uv sync --locked`。
+
+平台限定为 Linux x86_64。`.tools/` 不进入 git。
+
+## Run
+
+运行算例不需要 `source` 任何环境文件。`opencourant_solver.py` 按以下顺序定位
+solver，并在子进程中设置 solver 二进制读取的 `RAD_CFG_PATH`、`RAD_H3D_PATH`
+和 `LD_LIBRARY_PATH`：
+
+1. 命令行 `--opencourant-path`
+2. 环境变量 `OPENCOURANT_PATH`
+3. `.tools/opencourant`（`ci/bootstrap.sh` 的安装位置）
+
+找不到可用的 solver 时，命令在写出任何文件之前报错停止，并提示执行
+`bash ci/bootstrap.sh`。Starter、Engine 或 TH-to-CSV 任一步失败时，后续步骤
+不再执行，错误信息指向对应的 `starter.log`、`engine.log` 或 `th_to_csv.log`。
+
+需要手动调用 `starter_linux64_gf`、`engine_linux64_gf` 时，使用
+`source .tools/env.sh`。
+
+## Upstream Smoke Check
+
+OpenCourant 源码树自带的 smoke test 是 `qa-tests/miniqa/SMOKE_TEST`
+（`TWISBEAM`，Batoz shell 扭转梁）。2026-11-29 用 `latest-20261011` 在
+Fedora 上运行的结果与源码树中的 reference 输出一致：
 
 ```text
-/mnt/s8t/openradioss/
-  downloads/
-    OpenRadioss_linux64.zip
-  latest-20260728/
-    OpenRadioss/
-      exec/
-        starter_linux64_gf
-        engine_linux64_gf
-        th_to_csv_linux64_gf
-        anim_to_vtk_linux64_gf
-      hm_cfg_files/
-      extlib/
-  runs/
-    tensile_section1/
-      1_LAW2/
-        tensile_LAW2_0000.rad
-        tensile_LAW2_0001.rad
-        tensile_LAW2.h3d
-        tensile_LAW2T01
-        tensile_LAW2T01.csv
-        visualization/
-          openradioss_tensile_LAW2.gif
+Starter: 0 ERROR(S), 1 WARNING(S) (/IOFLAG unsupported field)
+Engine: NORMAL TERMINATION
+TOTAL NUMBER OF CYCLES: 16796 (reference: 16796)
+cycle 16750: I-ENERGY 0.4376E-02, K-ENERGY 0.1240E-02, EXT-WORK 0.5737E-02 (reference: identical)
+Engine wall time: 3.86 s
 ```
 
-## Install OpenRadioss
-
-Download and verify the Linux binary package:
+复现方式：
 
 ```bash
-cd "$OR_ROOT/downloads"
-curl -L --fail --show-error \
-  -o OpenRadioss_linux64.zip \
-  "https://github.com/OpenCourant/extlib/releases/download/upstream-$OR_TAG-linux64/OpenRadioss_linux64.zip"
-
-sha256sum OpenRadioss_linux64.zip
+source .tools/env.sh
+base=https://raw.githubusercontent.com/OpenCourant/OpenCourant/cb760c206e346eff12161a2268b134ef9d48a4ef/qa-tests/miniqa/SMOKE_TEST/data
+mkdir -p artifacts/fem/twisbeam && cd artifacts/fem/twisbeam
+for f in TWISBEAM_0000.rad TWISBEAM_0001.rad TWISBEAMD0B; do curl -L --fail -O "$base/$f"; done
+starter_linux64_gf -i TWISBEAM_0000.rad -np 1
+engine_linux64_gf -i TWISBEAM_0001.rad
+th_to_csv_linux64_gf TWISBEAMT01
 ```
 
-Expected hash:
+该模型的文件头声明许可证为 `CC BY-NC 4.0`，不属于本仓库资产，不提交进 repo。
+
+原 OpenRadioss 的 tensile-test first-light 算例已无法获取：2026-11-29 其 wiki
+附件 `Tensile_Test_Section1.zip` 返回 404，wiki 页面需要登录，OpenCourant
+源码树中也没有这个算例。对应的 `openradioss_tensile_gif.py` 已随之移除。
+
+## Solver Switch Record
+
+从 OpenRadioss `latest-20260728` 切换到 OpenCourant `latest-20261011` 时，
+用同一份 Chihuahua torque-replay deck（下文 Periodic-Motion 的参数）在两个
+solver 上各运行一次：
 
 ```text
-598ed7b2905a7bacc8d1781470c250ac79d7558c39ba962768edf3644644fe33  OpenRadioss_linux64.zip
+Starter: both 0 ERROR(S), 0 WARNING(S)
+Engine: both NORMAL TERMINATION, 3233 cycles
+T01 history: 200 time steps x 2000 columns, value-by-value identical
+difference: OpenCourant writes one extra global variable; th_to_csv labels it "NO NAME"
 ```
 
-Unzip:
-
-```bash
-rm -rf "$OR_ROOT/$OR_TAG"
-mkdir -p "$OR_ROOT/$OR_TAG"
-unzip -q "$OR_ROOT/downloads/OpenRadioss_linux64.zip" -d "$OR_ROOT/$OR_TAG"
-```
-
-Check binaries:
-
-```bash
-find "$OR_ROOT/$OR_TAG/OpenRadioss/exec" -maxdepth 1 -type f \
-  \( -name 'starter*' -o -name 'engine*' -o -name '*to_csv*' -o -name '*to_vtk*' \) \
-  -print
-```
-
-## Environment
-
-For the release package, `starter_linux64_gf` needs the bundled HyperMesh reader
-library in `LD_LIBRARY_PATH`.
-
-```bash
-export OPENRADIOSS_PATH="$OR_ROOT/$OR_TAG/OpenRadioss"
-export RAD_CFG_PATH="$OPENRADIOSS_PATH/hm_cfg_files"
-export RAD_H3D_PATH="$OPENRADIOSS_PATH/extlib/h3d/lib/linux64"
-export OMP_STACKSIZE=400m
-export OMP_NUM_THREADS=2
-export LD_LIBRARY_PATH="$OPENRADIOSS_PATH/extlib/hm_reader/linux64:$OPENRADIOSS_PATH/extlib/h3d/lib/linux64:${LD_LIBRARY_PATH:-}"
-```
-
-## Download Official Example
-
-```bash
-mkdir -p "$OR_ROOT/runs/tensile_section1"
-cd "$OR_ROOT/runs/tensile_section1"
-
-curl -L --fail --show-error \
-  -o Tensile_Test_Section1.zip \
-  "https://openradioss.atlassian.net/wiki/download/attachments/11075620/Tensile_Test_Section1.zip?api=v2"
-
-unzip -q -o Tensile_Test_Section1.zip
-find . -maxdepth 2 -type f | sort
-```
-
-The Section 1 package contains four cases. The first-light run uses:
-
-```text
-1_LAW2/tensile_LAW2_0000.rad
-1_LAW2/tensile_LAW2_0001.rad
-```
-
-## Run Starter And Engine
-
-```bash
-cd "$OR_ROOT/runs/tensile_section1/1_LAW2"
-
-"$OPENRADIOSS_PATH/exec/starter_linux64_gf" \
-  -i tensile_LAW2_0000.rad \
-  -np 1 | tee starter.log
-
-"$OPENRADIOSS_PATH/exec/engine_linux64_gf" \
-  -i tensile_LAW2_0001.rad | tee engine.log
-```
-
-Successful Starter output includes:
-
-```text
-NORMAL TERMINATION
-0 ERROR(S)
-0 WARNING(S)
-```
-
-Successful Engine output includes:
-
-```text
-NORMAL TERMINATION
-TOTAL NUMBER OF CYCLES  :  235922
-```
-
-The first successful local run produced:
-
-```text
-Starter elapsed time: 0.34 s
-Engine elapsed time: 117.46 s
-Total memory used: 50 MB
-Total disk space used: 4 MB
-H3D frames: 81
-```
-
-## Convert Time History To CSV
-
-```bash
-cd "$OR_ROOT/runs/tensile_section1/1_LAW2"
-"$OPENRADIOSS_PATH/exec/th_to_csv_linux64_gf" tensile_LAW2T01 | tee th_to_csv.log
-```
-
-Expected output file:
-
-```text
-tensile_LAW2T01.csv
-```
-
-The CSV exposes global energy/mass/time-step histories, measuring-node values,
-and rigid-body reaction values. The first local run ended with approximately:
-
-```text
-time: 40.00013 ms
-node 616 displacement x relative to node 102: 35.38375 mm
-rigid-body reaction x: 508.4768 N
-plastic work: 507.3165 Nmm
-```
-
-## Make The GIF
-
-After the CSV exists, generate a visual first-light artifact from this repo:
-
-```bash
-cd /mnt/s8t/chihuahua
-uv run python -m src.components.c_fem.fem_tools.openradioss_tensile_gif \
-  --run-dir "$OR_ROOT/runs/tensile_section1/1_LAW2"
-```
-
-Expected outputs:
-
-```text
-$OR_ROOT/runs/tensile_section1/1_LAW2/visualization/openradioss_tensile_LAW2.gif
-$OR_ROOT/runs/tensile_section1/1_LAW2/visualization/openradioss_tensile_LAW2_poster.png
-```
-
-Important limitation:
-
-```text
-The GIF uses the .rad mesh and T01 displacement/force/energy histories.
-Its deformation is an interpolated visualization proxy, not a full H3D nodal
-displacement reconstruction.
-```
-
-## Why This Matters
-
-This run proves the FEM toolchain can already do the essential loop:
-
-```text
-OpenRadioss Starter
--> OpenRadioss Engine
--> H3D / T01 output
--> CSV conversion
--> scriptable visualization
-```
-
-The next Chihuahua-specific FEM milestone should be the viewer-derived
-whole-body rod model, not a single-part or subassembly FEM route:
-
-```text
-pygame_mass_viewer.py / Basic motion MassModel topology
--> connected body + waist + hips + legs + feet + neck + head rods
--> lump actuator, battery, electronics, and foot-pad masses
--> OpenRadioss whole-robot beam / rod deck
--> FEM load cases replay Basic motion torque / inertia without gravity or contact
--> CSV and FEM visualization artifacts
-```
-
-Only after that should FEM graduate to whole-robot OpenRadioss case
-generation.
+后处理按 `/TH` 组名和单元号匹配列，多出的全局变量不影响解析。
 
 ## Chihuahua Whole-Body Beam Deck Smoke Run
 
-The first Chihuahua-specific OpenRadioss deck generator is:
-
 ```bash
-cd /mnt/s8t/chihuahua
-uv run python -m src.components.c_fem.openradioss_deck \
-  --out-dir "$OR_ROOT/runs/chihuahua_fem_whole_body_beam"
+uv run python -m src.components.c_fem.opencourant_deck --solve
 ```
 
-It exports a topology-only whole-body beam deck:
+输出目录默认为 `artifacts/fem/opencourant_beam_deck`：
 
 ```text
 fem_whole_body_beam_0000.rad
 fem_whole_body_beam_0001.rad
-openradioss_beam_deck_summary.yaml
-openradioss_whole_body_beam_deck.gif
-openradioss_whole_body_beam_deck_poster.png
+opencourant_beam_deck_summary.yaml
+opencourant_whole_body_beam_deck.gif
+opencourant_whole_body_beam_deck_poster.png
+starter.log / engine.log / th_to_csv.log
+fem_whole_body_beamT01.csv
 ```
 
 The deck uses `/BEAM`, `/PROP/TYPE3`, `/PART`, `/MAT/LAW1`, and `/ADMAS/5`.
 It has no gravity, no fixed feet, no support reaction, and no external load.
 
-Run the smoke check:
-
-```bash
-cd "$OR_ROOT/runs/chihuahua_fem_whole_body_beam"
-
-"$OPENRADIOSS_PATH/exec/starter_linux64_gf" \
-  -i fem_whole_body_beam_0000.rad \
-  -np 1 | tee starter.log
-
-"$OPENRADIOSS_PATH/exec/engine_linux64_gf" \
-  -i fem_whole_body_beam_0001.rad | tee engine.log
-
-"$OPENRADIOSS_PATH/exec/th_to_csv_linux64_gf" \
-  fem_whole_body_beamT01 | tee th_to_csv.log
-```
-
-The first successful smoke run produced:
+2026-11-29 的运行结果：
 
 ```text
-Starter: NORMAL TERMINATION, 0 ERROR(S), 0 WARNING(S)
 Engine: NORMAL TERMINATION, TOTAL NUMBER OF CYCLES: 4
-T01 CSV: fem_whole_body_beamT01.csv
-OpenRadioss deck mass: 2.492834 kg
+Rod graph nodes: 25
+Solver nodes: 25
+Beam elements: 24
+ADMAS nodes: 20
+Deck mass: 2.91845258 kg
 ```
 
 This smoke run proves deck generation and solver ingestion only. It is not a
 gravity, support, contact, deformation, stress, or design-margin result.
+同一算例也是 `ci/test_opencourant_solver.py` 中的端到端测试。
 
 ## Chihuahua Periodic-Motion Rod FEM
 
 The first solved whole-body rod deformation case is generated from the same
 `pygame_mass_viewer.py` periodic motion sampler. The current default solved
 route is Basic motion torque replay: per-frame Basic motion joint torque rows are written
-as equal-and-opposite OpenRadioss `/CLOAD` nodal moment couples. The sampled
+as equal-and-opposite OpenCourant `/CLOAD` nodal moment couples. The sampled
 viewer pose is a torque/reference source, not a hard motion boundary.
 
 ```bash
-cd /mnt/s8t/chihuahua
-uv run python -m src.components.c_fem.openradioss_periodic_motion \
-  --out-dir "$OR_ROOT/runs/chihuahua_fem_basic_motion_torque_replay_radius12_8mm_native_beam" \
-  --samples 25 \
-  --solver-duration-ms 8 \
+uv run python -m src.components.c_fem.opencourant_periodic_motion \
   --viewer-start-seconds 0.2 \
-  --viewer-motion-seconds 0.005 \
-  --motion-scale 1.0 \
-  --target-element-length-mm 8 \
   --uniform-radius-mm 12 \
-  --control-policy basic_motion-torque-replay \
-  --no-preview-gif
-```
-
-Run OpenRadioss from the case directory so result files stay with the case:
-
-```bash
-cd "$OR_ROOT/runs/chihuahua_fem_basic_motion_torque_replay_radius12_8mm_native_beam"
-
-"$OPENRADIOSS_PATH/exec/starter_linux64_gf" \
-  -i fem_whole_body_periodic_motion_0000.rad \
-  | tee starter.log
-
-"$OPENRADIOSS_PATH/exec/engine_linux64_gf" \
-  -i fem_whole_body_periodic_motion_0001.rad \
-  | tee engine.log
-
-"$OPENRADIOSS_PATH/exec/th_to_csv_linux64_gf" \
-  fem_whole_body_periodic_motionT01 \
-  | tee th_to_csv.log
-```
-
-Render the native beam-resultant strain GIF from T01:
-
-```bash
-cd /mnt/s8t/chihuahua
-uv run python -m src.components.c_fem.openradioss_periodic_motion \
-  --out-dir "$OR_ROOT/runs/chihuahua_fem_basic_motion_torque_replay_radius12_8mm_native_beam" \
-  --samples 25 \
-  --solver-duration-ms 8 \
-  --viewer-start-seconds 0.2 \
-  --viewer-motion-seconds 0.005 \
-  --motion-scale 1.0 \
-  --target-element-length-mm 8 \
-  --uniform-radius-mm 12 \
-  --control-policy basic_motion-torque-replay \
   --no-preview-gif \
-  --result-frames 36 \
-  --result-duration-ms 90
+  --solve
 ```
 
-The articulated-bend millisecond FEM run produced:
+这一条命令依次生成 deck、运行 Starter 和 Engine、把 T01 转成 CSV，并渲染
+native beam-resultant strain GIF；Fedora 上总耗时约 23 s，其中 Engine 约 1.1 s。
+输出目录默认为 `artifacts/fem/opencourant_periodic_motion`。其余参数使用默认值：
+`--samples 25`、`--solver-duration-ms 8`、`--viewer-motion-seconds 0.005`、
+`--motion-scale 1.0`、`--target-element-length-mm 8`、
+`--control-policy basic_motion-torque-replay`。
+
+不带 `--solve` 时只生成 deck；输出目录中已有 `<run-name>T01.csv` 时直接渲染结果。
+
+2026-11-29 的运行结果：
 
 ```text
-Starter: NORMAL TERMINATION, 0 ERROR(S), 0 WARNING(S)
+Starter: 0 ERROR(S), 0 WARNING(S)
 Engine: NORMAL TERMINATION, TOTAL NUMBER OF CYCLES: 3233
 Rod graph nodes: 25
-Solver nodes: 305
-Beam elements: 304
-Beam resultant history columns: 304 elements x F1/M2/M3
+Solver nodes: 220
+Beam elements: 219
+Beam resultant history columns: 219 elements x F1/M2/M3
 Prescribed displacement functions: 0
 Control policy: basic_motion-torque-replay
 Uniform guided joint nodes: 0
@@ -512,13 +304,13 @@ Basic motion torque replay joints: 21
 Basic motion torque replay moment couples: 22
 Concentrated moment functions: 76
 Uniform radius: 12 mm
-Max target displacement: 9.47419 mm
+Max target displacement: 8.72103 mm
 Torque replay CSV: basic_motion_torque_replay_loads.csv
 T01 CSV: fem_whole_body_periodic_motionT01.csv
 H3D: fem_whole_body_periodic_motion.h3d
 Animation A-files: fem_whole_body_periodic_motionA001..A019
-GIF: openradioss_whole_body_periodic_motion.gif
-Poster: openradioss_whole_body_periodic_motion_poster.png
+GIF: opencourant_whole_body_periodic_motion.gif
+Poster: opencourant_whole_body_periodic_motion_poster.png
 ```
 
 This is still not a gravity/contact/support analysis. It is a whole-body
@@ -553,23 +345,39 @@ colors: white is zero and red is hotter absolute outer-fiber strain. The pygame
 viewer can additionally overlay the Basic motion torque replay CSV as applied
 moment-couple glyphs; those glyphs use the full `seismic` joint-torque scale.
 
-For this radius-12-mm native beam-resultant run, the poster frame was at about
-`t=7.082 ms` with maximum displacement about `0.175 mm`. The hottest element was
-`waist_yaw_pitch_elem_0001`, with maximum outer-fiber strain about `2.20e-4` and
-maximum outer-fiber stress about `0.703 MPa`.
+For this radius-12-mm native beam-resultant run, the peak-strain frame was at
+`t=2.802 ms` with maximum displacement about `0.198 mm`. The hottest element was
+`front_left_lower_elem_0075`, with maximum outer-fiber strain about `2.50e-4` and
+maximum outer-fiber stress about `0.801 MPa`.
+
+## Mesh Convergence
+
+```bash
+uv run python -m src.components.c_fem.mesh_convergence --element-lengths-mm 8 6
+```
+
+每个 element length 各生成并求解一个 torque-replay 算例，输出目录默认为
+`artifacts/fem/mesh_convergence_radius12_native_beam`，其中包含
+`mesh_convergence_summary.csv`、`.yaml` 和 `.png`。2026-11-29 的结果：
+
+| Target element length | Beam elements | Engine cycles | Max outer-fiber stress | Max outer-fiber strain | Hottest element |
+|---|---|---|---|---|---|
+| 8 mm | 219 | 3233 | 0.801 MPa | 2.504e-4 | `front_left_lower_elem_0075` |
+| 6 mm | 287 | 3987 | 0.809 MPa | 2.529e-4 | `front_left_lower_elem_0097` |
 
 ## Pygame FEM Viewer
 
 For interactive inspection, use the pygame viewer instead of a pre-rendered GIF:
 
 ```bash
-cd /mnt/s8t/chihuahua
-uv run python -m src.components.c_fem.pygame_openradioss_fem_viewer \
-  --run-dir "$OR_ROOT/runs/chihuahua_fem_basic_motion_torque_replay_radius12_8mm_native_beam"
+uv run python -m src.components.c_fem.pygame_opencourant_fem_viewer
 ```
 
+`--run-dir` 默认为 `artifacts/fem/opencourant_periodic_motion`，即上一节
+`--solve` 的输出目录。
+
 The viewer uses the same T01 displacement history as the generated deck. It
-draws each OpenRadioss `/BEAM` element as a colored 3D wireframe line on the
+draws each OpenCourant `/BEAM` element as a colored 3D wireframe line on the
 rod geometry; it does not draw per-element solid cylinder surfaces in pygame.
 The beam radius remains recorded in the panel and in the deck, but the
 interactive view is a mesh-element wireframe for readability. On new runs, its
@@ -603,12 +411,12 @@ q / esc: quit
 
 # FEM: Whole-Robot FEM
 
-目标：用 **OpenRadioss** 建立 whole-robot FEM 迭代系统，让整机结构强度、刚度、质量、COM、惯量和力矩进入同一个闭环。
+目标：用 **OpenCourant** 建立 whole-robot FEM 迭代系统，让整机结构强度、刚度、质量、COM、惯量和力矩进入同一个闭环。
 
 这一阶段只做 whole-robot FEM。不建立 single-link、bracket、shaft seat、insert region 或 subassembly 的独立 FEM 分析路线。局部问题必须通过整机模型暴露、修改和复验。
 
 
-OpenRadioss 的本地 first-light 复现实验记录在 `docs/STAGE_2_OPENRADIOSS_FIRST_LIGHT.md`，包括 release 校验、官方 tensile example、Starter/Engine 运行、T01 转 CSV 和 GIF 可视化。
+OpenCourant 的安装、上游 smoke check 和各算例的单条运行命令记录在上文 "FEM OpenCourant First Light"。
 
 当前 FEM 的第一份 Chihuahua-specific 输入模型来自 `pygame_mass_viewer.py`
 同源拓扑：整机被抽象成 connected rod graph。生成入口是
@@ -629,11 +437,10 @@ contact-candidate 语义，方便后续 MuJoCo/contact 阶段复用，但 FEM
 不施加 gravity、support reaction、ground contact 或 fixed boundary
 condition。
 
-OpenRadioss whole-body beam deck 由同一份 rod graph 生成：
+OpenCourant whole-body beam deck 由同一份 rod graph 生成：
 
 ```bash
-uv run python -m src.components.c_fem.openradioss_deck \
-  --out-dir artifacts/fem/openradioss_beam_deck
+uv run python -m src.components.c_fem.opencourant_deck --solve
 ```
 
 这个 deck 使用 `/BEAM`、`/PROP/TYPE3`、`/PART`、`/MAT/LAW1` 和
@@ -644,18 +451,14 @@ Starter/Engine 链路能接收 whole-body beam deck，不产生设计结论。
 第一份 solved deformation FEM route 是 viewer-periodic whole-body rod
 motion case。当前默认 load policy 是 `basic_motion-torque-replay`：从同一帧
 `pygame_mass_viewer.py` / Basic motion model 计算 joint torque rows，再把每个
-joint torque 写成 OpenRadioss `/CLOAD` equal-and-opposite nodal moment
+joint torque 写成 OpenCourant `/CLOAD` equal-and-opposite nodal moment
 couple。
 
 ```bash
-uv run python -m src.components.c_fem.openradioss_periodic_motion \
-  --out-dir artifacts/fem/openradioss_periodic_motion \
-  --solver-duration-ms 8 \
-  --viewer-motion-seconds 0.005 \
-  --target-element-length-mm 8 \
-  --uniform-radius-mm 8 \
-  --control-policy basic_motion-torque-replay
+uv run python -m src.components.c_fem.opencourant_periodic_motion --solve
 ```
+
+`--solve` 在生成 deck 之后依次运行 Starter、Engine 和 TH-to-CSV，并渲染结果 GIF。
 
 这个 case 复用 `pygame_mass_viewer.py` 的 constrained periodic motion，
 但 FEM GIF 不播放完整秒级 gait period。它只取周期中的一个短时间片
@@ -685,24 +488,24 @@ radius，可显式改变 `--uniform-radius-mm` / radius policy，但那属于对
 当前已验证的 whole-body torque replay run：
 
 ```text
-run dir: /mnt/s8t/openradioss/runs/chihuahua_fem_basic_motion_torque_replay_radius12_8mm_native_beam
+run dir: artifacts/fem/opencourant_periodic_motion (--viewer-start-seconds 0.2 --uniform-radius-mm 12 --solve)
 control policy: basic_motion-torque-replay
-solver nodes: 305
-beam elements: 304
-beam resultant history elements: 304
+solver nodes: 220
+beam elements: 219
+beam resultant history elements: 219
 imposed displacement functions: 0
 concentrated moment functions: 76
 basic_motion torque replay joints: 21
 basic_motion torque replay moment couples: 22
 Starter: 0 errors, 0 warnings
 Engine: normal termination, 3233 cycles, 8.001 ms
-GIF: openradioss_whole_body_periodic_motion.gif
-Poster: openradioss_whole_body_periodic_motion_poster.png
+GIF: opencourant_whole_body_periodic_motion.gif
+Poster: opencourant_whole_body_periodic_motion_poster.png
 ```
 
-这一 run 的 hottest element 位于 `waist_yaw_pitch_elem_0001` 腰段；poster
-frame 的最大 displacement 约 `0.175 mm`，最大 Radioss beam F/M-derived
-outer-fiber strain 约 `2.20e-4`，最大 outer-fiber stress 约 `0.703 MPa`。
+这一 run 的 hottest element 是左前小腿的 `front_left_lower_elem_0075`；应变峰值
+帧（`t=2.802 ms`）的最大 displacement 约 `0.198 mm`，最大 Radioss beam F/M-derived
+outer-fiber strain 约 `2.50e-4`，最大 outer-fiber stress 约 `0.801 MPa`。
 这符合当前阶段的预期：FEM 窗口是毫秒级，视觉上几乎不应看到
 大幅整机转动，主要阅读 element-by-element tension/bend map。
 
@@ -747,9 +550,9 @@ outer-fiber strain 约 `2.20e-4`，最大 outer-fiber stress 约 `0.703 MPa`。
 - battery / electronics lumped mass inertia in the same torque replay
 - mesh / material / radius comparison under the same load
 
-## 4. OpenRadioss Case Generation
+## 4. OpenCourant Case Generation
 
-- 生成 whole-robot OpenRadioss 输入文件
+- 生成 whole-robot OpenCourant 输入文件
 - 每个设计版本 / 姿态 / 工况单独目录
 - 支持 torque-replay、moment-couple reaction、motion-slice inertia 和 transient case
 - 保留 actuator、battery、electronics 的 lumped mass 和 inertia
@@ -803,7 +606,7 @@ whole-robot FEM stress / deformation hot spot
 
 ## 8. 输出
 
-- whole-robot OpenRadioss case files
+- whole-robot OpenCourant case files
 - whole-robot load-case table
 - VTK visualization files
 - CSV time-series files
@@ -1226,13 +1029,13 @@ Verification of the FEM toolchain:
 
 - 找到的具体代码：[`aces-research/beamit`](https://github.com/aces-research/beamit)。它是 Python 编写的专用梁有限元求解器，使用 **DG-FEM＋内聚区模型（CZM）**，采用 MIT 许可证，无须商业 FEA 软件。仓库有 `released_spaghetti_fracture.py`，模拟预弯曲梁释放一端后，弯曲波引发后续断裂。**我们尚未验证默认算例能让整根面条断成 3、4、5 段。**
     
-- **移植到 OpenRadioss 的可行性**：弹性梁动力学可以建立对应模型；完整保留 `beamit` 的拉力—弯矩耦合起裂、软化和卸载规律，需要自定义连接模型。严格保留 DG 离散还需要更多开发。
+- **移植到 OpenCourant 的可行性**：弹性梁动力学可以建立对应模型；完整保留 `beamit` 的拉力—弯矩耦合起裂、软化和卸载规律，需要自定义连接模型。严格保留 DG 离散还需要更多开发。
     
 - **发现的关键差异**：TYPE3 的拉伸应变失效不能直接代表受弯外缘断裂；TYPE18 能考虑截面弯曲应变，但其损伤机制与 `beamit` 不同。另外，`beamit` 的 **25 MPa 是有效内聚强度**，不能直接填成普通材料抗拉强度。
     
-- **软件选择**：没有证据证明 OpenRadioss 是这个问题的最佳工具。当前建议是先用 **beamit 建立研究基准**；如果最终要求通用工程 FEA 平台，再评估移植。MOOSE 也是候选，但尚未找到可直接使用的 spaghetti 级联算例。
+- **软件选择**：没有证据证明 OpenCourant 是这个问题的最佳工具。当前建议是先用 **beamit 建立研究基准**；如果最终要求通用工程 FEA 平台，再评估移植。MOOSE 也是候选，但尚未找到可直接使用的 spaghetti 级联算例。
     
-- **项目状态变化**：上次查询发现原 OpenRadioss 官方仓库已不可访问，源码仍有公开存档；[OpenCourant](https://opencourant.org/) 是社区延续项目。后续需要锁定具体版本。
+- **项目状态**：Siemens 于 2026-10-01 终止 OpenRadioss 并删除官方仓库；本组件已切换到其社区延续项目 [OpenCourant](https://opencourant.org/)，版本锁定在 `ci/external-tools.toml`（`latest-20261011`）。
     
 
 建议的迭代顺序是：**先验证弯曲波 → 验证单次断裂 → 验证断裂级联**。最终同时比较段数、断裂位置、时间和段长分布，并检查网格与时间步长收敛；单次恰好断成四段不足以证明准确性。

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate and post-process a whole-body periodic-motion OpenRadioss beam case.
+"""Generate and post-process a whole-body periodic-motion OpenCourant beam case.
 
 This case is intentionally different from the no-load smoke deck in
-openradioss_deck.py. It applies kinematic displacement functions derived
+opencourant_deck.py. It applies kinematic displacement functions derived
 from pygame_mass_viewer.py's periodic motion and then visualizes the solved
 T01 displacement history as a whole-body rod FEM animation.
 """
@@ -39,7 +39,8 @@ from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, lo
 from src.components.z_common.endpoint_geometry import LEG_ORDER
 from src.components.z_common import mass_model as basic_motion
 from src.components.a_basic_motion import pygame_mass_viewer as viewer_model
-from src.components.c_fem import openradioss_deck as beam_deck
+from src.components.c_fem import opencourant_deck as beam_deck
+from src.components.c_fem import opencourant_solver as solver
 from src.components.c_fem import rod_model as rods
 RUN_NAME = "fem_whole_body_periodic_motion"
 TH_DISP_GROUP = "rod_motion_displacement"
@@ -683,10 +684,10 @@ def motion_summary(case: PeriodicMotionCase) -> dict[str, Any]:
         {(sample.joint, sample.proximal_node, sample.distal_node) for sample in case.torque_replay_samples}
     )
     return {
-        "stage": "fem_openradioss_whole_body_periodic_motion",
+        "stage": "fem_opencourant_whole_body_periodic_motion",
         "run_name": case.deck.run_name,
         "source": "pygame_mass_viewer.py constrained periodic motion sampled onto the whole-body rod graph",
-        "openradioss_keywords": {
+        "opencourant_keywords": {
             "elements": "/BEAM",
             "property": "/PROP/TYPE3 (BEAM)",
             "material": "/MAT/LAW1 (ELAST)",
@@ -779,9 +780,9 @@ def motion_summary(case: PeriodicMotionCase) -> dict[str, Any]:
                 else "The prescribed displacement is applied to ghost target nodes, not directly to robot joint nodes."
             ),
             (
-                "OpenRadioss solves the connected beam mesh response to those Basic motion moment couples."
+                "OpenCourant solves the connected beam mesh response to those Basic motion moment couples."
                 if is_torque_replay
-                else "OpenRadioss solves the connected beam mesh response to those uniform soft guide loads."
+                else "OpenCourant solves the connected beam mesh response to those uniform soft guide loads."
             ),
             "No gravity, contact, or fixed-foot support reaction is present in this case.",
         ],
@@ -839,9 +840,9 @@ def build_periodic_motion_case(
         admas_node_masses_kg=deck.admas_node_masses_kg,
         starter_path=deck.starter_path,
         engine_path=deck.engine_path,
-        summary_path=out_dir / "openradioss_periodic_motion_summary.yaml",
-        poster_path=out_dir / "openradioss_whole_body_periodic_motion_targets_poster.png",
-        gif_path=out_dir / "openradioss_whole_body_periodic_motion_targets.gif",
+        summary_path=out_dir / "opencourant_periodic_motion_summary.yaml",
+        poster_path=out_dir / "opencourant_whole_body_periodic_motion_targets_poster.png",
+        gif_path=out_dir / "opencourant_whole_body_periodic_motion_targets.gif",
         node_xyz_m=deck.node_xyz_m,
         node_interpolations=deck.node_interpolations,
         target_element_length_mm=deck.target_element_length_mm,
@@ -863,10 +864,10 @@ def build_periodic_motion_case(
         torque_replay_csv_path=out_dir / "basic_motion_torque_replay_loads.csv",
         viewer_start_seconds=viewer_start_seconds,
         target_csv_path=out_dir / "periodic_motion_targets.csv",
-        result_gif_path=out_dir / "openradioss_whole_body_periodic_motion.gif",
-        result_poster_path=out_dir / "openradioss_whole_body_periodic_motion_poster.png",
-        result_3d_gif_path=out_dir / "openradioss_whole_body_periodic_motion_3d.gif",
-        result_3d_poster_path=out_dir / "openradioss_whole_body_periodic_motion_3d_poster.png",
+        result_gif_path=out_dir / "opencourant_whole_body_periodic_motion.gif",
+        result_poster_path=out_dir / "opencourant_whole_body_periodic_motion_poster.png",
+        result_3d_gif_path=out_dir / "opencourant_whole_body_periodic_motion_3d.gif",
+        result_3d_poster_path=out_dir / "opencourant_whole_body_periodic_motion_3d_poster.png",
     )
 
 
@@ -1632,7 +1633,7 @@ def render_result_frame(
     )
 
     fig.suptitle(
-        "OpenRadioss whole-body articulated bend | "
+        "OpenCourant whole-body articulated bend | "
         f"t={time[frame_idx]:.3f} ms | max disp={max_disp[frame_idx]:.2f} mm | "
         f"max |fiber strain|={abs(hot_strain):.3e} | {strain_source}",
         fontsize=12.5,
@@ -1704,7 +1705,7 @@ def render_result_3d_frame(
     ax = fig.add_subplot(111, projection="3d")
     _hot_name, hot_strain = draw_tension_3d(ax, case, displacements, frame_idx, strain_norm, element_strains)
     fig.suptitle(
-        "OpenRadioss whole-body 3D FEM cylinders | "
+        "OpenCourant whole-body 3D FEM cylinders | "
         f"t={time[frame_idx]:.3f} ms | max disp={max_disp[frame_idx]:.2f} mm | "
         f"max |fiber strain|={abs(hot_strain):.3e} | {strain_source}",
         fontsize=12.5,
@@ -1792,7 +1793,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--batteries", type=Path, default=basic_motion.DEFAULT_BATTERIES_PATH)
     parser.add_argument("--case-name", default="fem_viewer_periodic_motion")
     parser.add_argument("--run-name", default=RUN_NAME)
-    parser.add_argument("--out-dir", type=Path, default=Path("artifacts/fem/openradioss_periodic_motion"))
+    parser.add_argument("--out-dir", type=Path, default=Path("artifacts/fem/opencourant_periodic_motion"))
     parser.add_argument("--samples", type=int, default=25)
     parser.add_argument("--solver-duration-ms", type=float, default=8.0)
     parser.add_argument("--viewer-start-seconds", type=float, default=0.0)
@@ -1851,6 +1852,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--result-frames", type=int, default=36)
     parser.add_argument("--result-duration-ms", type=int, default=90)
+    solver.add_solver_arguments(parser)
     return parser
 
 
@@ -1861,7 +1863,12 @@ def load_inputs(args: argparse.Namespace) -> tuple[Any, basic_motion.PhysicalCat
 
 
 def main(argv: Iterable[str] | None = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    if args.solve and args.result_csv is not None:
+        parser.error("--solve writes its own result CSV; do not combine it with --result-csv")
+    # Fail before writing anything when --solve cannot find a usable solver.
+    opencourant_path = solver.opencourant_path(args.opencourant_path) if args.solve else None
     description, catalog = load_inputs(args)
     case = build_periodic_motion_case(
         description,
@@ -1889,7 +1896,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         preview_frames=args.preview_frames,
         preview_duration_ms=args.preview_duration_ms,
     )
-    print(f"wrote OpenRadioss periodic-motion whole-body beam case to {args.out_dir}")
+    print(f"wrote OpenCourant periodic-motion whole-body beam case to {args.out_dir}")
     print(f"starter: {case.deck.starter_path.name}")
     print(f"engine: {case.deck.engine_path.name}")
     print(f"target motion: {case.target_csv_path.name}")
@@ -1905,6 +1912,11 @@ def main(argv: Iterable[str] | None = None) -> int:
     print(f"uniform radius mm: {case.deck.uniform_radius_mm}")
     print(f"max target displacement mm: {summary['max_target_displacement_mm']:.6g}")
 
+    if args.solve:
+        solved = solver.solve(args.out_dir, args.run_name, opencourant_path)
+        print(f"OpenCourant: NORMAL TERMINATION, {solved.engine_cycles} cycles")
+        print(f"result csv: {solved.result_csv.name}")
+
     result_csv = args.result_csv or (args.out_dir / f"{args.run_name}T01.csv")
     if result_csv.is_file():
         if args.result_view in {"map", "both"}:
@@ -1916,7 +1928,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             print(f"result 3d gif: {case.result_3d_gif_path.name}")
             print(f"result 3d poster: {case.result_3d_poster_path.name}")
     else:
-        print(f"result csv not found yet: {result_csv}")
+        print(f"result csv not found yet: {result_csv}; rerun with --solve to run OpenCourant")
     return 0
 
 

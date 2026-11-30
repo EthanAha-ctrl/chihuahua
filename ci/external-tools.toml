@@ -11,13 +11,13 @@ root = "uv-x86_64-unknown-linux-gnu"
 executables = ["uv", "uvx"]
 check = ["uv", "--version"]
 
-[tools.openradioss]
-version = "latest-20260728"
-url = "https://github.com/OpenCourant/extlib/releases/download/upstream-latest-20260728-linux64/OpenRadioss_linux64.zip"
-sha256 = "598ed7b2905a7bacc8d1781470c250ac79d7558c39ba962768edf3644644fe33"
-archive = "openradioss.zip"
+[tools.opencourant]
+version = "latest-20261011"
+url = "https://github.com/OpenCourant/OpenCourant/releases/download/latest-20261011/OpenCourant_linux64.zip"
+sha256 = "6cb419677ca36d73acb96218cc0cf5e4f7d50494d9c7812ba27935e3c0f8ec94"
+archive = "opencourant.zip"
 format = "zip"
-root = "OpenRadioss"
+root = "OpenCourant"
 executables = ["exec/starter_linux64_gf", "exec/engine_linux64_gf", "exec/anim_to_vtk_linux64_gf", "exec/th_to_csv_linux64_gf"]
 
 [tools.paraview]
