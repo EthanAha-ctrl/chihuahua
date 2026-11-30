@@ -9,6 +9,7 @@ Pass `--no-hold` for the raw torque-slider model.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, load_dog_description
@@ -59,6 +60,9 @@ def build_default_case(cable_speedup: float = 1.0) -> mujoco.MujocoCase:
 
 WALK_STEP_LENGTH_M = 0.030
 WALK_STEP_HEIGHT_M = 0.020
+# The crawl lifts its feet a little less: with the battery and the controller on the rear half
+# the rear toe joint is the tight one, and 18 mm keeps it 2 degrees inside its limit.
+CRAWL_STEP_HEIGHT_M = 0.018
 WALK_SETTLE_S = 0.5
 
 
@@ -89,7 +93,7 @@ def build_default_walk(cycles: int = 2, gait: str = "crawl") -> ik.IkCase:
         )
     return ik.build_ik_case(
         description, catalog, out_dir=OUT_DIR, primitive="crawl_walk", cycles=cycles,
-        step_length_m=WALK_STEP_LENGTH_M, step_height_m=WALK_STEP_HEIGHT_M,
+        step_length_m=WALK_STEP_LENGTH_M, step_height_m=CRAWL_STEP_HEIGHT_M,
     )
 
 
@@ -207,6 +211,136 @@ def export_motion_loads(mjcf_path: Path, out_dir: Path) -> dict[str, mujoco.Peak
     return recorders
 
 
+# The running gait used to size the battery: the fastest trot whose plan passes a's checks.
+RUN_STEP_LENGTH_M = 0.080
+RUN_STEP_HEIGHT_M = 0.025
+RUN_SWING_TIME_S = 0.10
+RUN_OVERLAP_TIME_S = 0.02
+# Endurance asked of the battery: 30 minutes of running, sized as 50 to allow for capacity fade.
+ENDURANCE_MINUTES = 50.0
+# Assumed efficiency of the step-up / step-down converters between the battery and the actuators.
+CONVERTER_EFFICIENCY = 0.90
+
+
+def build_run(cycles: int = 10) -> ik.IkCase:
+    description = load_dog_description(DEFAULT_DESCRIPTION_PATH)
+    catalog = basic_motion.load_catalog(
+        basic_motion.DEFAULT_MATERIALS_PATH,
+        basic_motion.DEFAULT_ACTUATORS_PATH,
+        basic_motion.DEFAULT_BATTERIES_PATH,
+        **description.catalog_selection(),
+    )
+    return ik.build_ik_case(
+        description, catalog, out_dir=OUT_DIR, primitive="trot_walk", cycles=cycles,
+        step_length_m=RUN_STEP_LENGTH_M, step_height_m=RUN_STEP_HEIGHT_M,
+        swing_time_s=RUN_SWING_TIME_S, overlap_time_s=RUN_OVERLAP_TIME_S, frame_dt_s=TROT_FRAME_DT_S,
+    )
+
+
+def measure_power(mjcf_path: Path) -> dict[str, mujoco.PowerRecorder]:
+    """Electrical power of the actuators while standing and while running."""
+    import mujoco as mj
+
+    description = load_dog_description(DEFAULT_DESCRIPTION_PATH)
+    catalog = basic_motion.load_catalog(
+        basic_motion.DEFAULT_MATERIALS_PATH,
+        basic_motion.DEFAULT_ACTUATORS_PATH,
+        basic_motion.DEFAULT_BATTERIES_PATH,
+        **description.catalog_selection(),
+    )
+    recorders = {"stand": mujoco.PowerRecorder(catalog), "run": mujoco.PowerRecorder(catalog)}
+    model = mj.MjModel.from_xml_path(str(mjcf_path))
+    data = mj.MjData(model)
+    hold = mujoco.StandingHold(model, data)
+    while data.time < 3.0:
+        hold.apply(model, data)
+        mj.mj_step(model, data)
+        if data.time >= 1.0:
+            recorders["stand"](model, data)
+    run = build_run()
+    unsafe = infeasible_frames(run)
+    if unsafe:
+        raise ValueError(f"the running gait has frames that fail the feasibility check: {unsafe[:10]}")
+    mujoco.simulate_trajectory(mjcf_path, run.frames, on_step=recorders["run"])
+    return recorders
+
+
+@dataclass(frozen=True)
+class EnduranceBudget:
+    """Where the battery's energy goes while running, and how long it lasts."""
+
+    actuator_power_w: float
+    converter_efficiency: float
+    electronics_power_w: float
+    electronics_without_power_figure: tuple[str, ...]
+    battery_name: str
+    battery_usable_wh: float
+
+    @property
+    def battery_power_w(self) -> float:
+        return self.actuator_power_w / self.converter_efficiency + self.electronics_power_w
+
+    @property
+    def endurance_minutes(self) -> float:
+        return 60.0 * self.battery_usable_wh / self.battery_power_w
+
+    def required_wh(self, minutes: float) -> float:
+        return self.battery_power_w * minutes / 60.0
+
+
+def endurance_budget(run: mujoco.PowerRecorder) -> EnduranceBudget:
+    """Battery power while running: actuators through the converters, plus the electronics that
+    the electronics list gives a power figure for. Usable capacity comes from the battery list."""
+    description = load_dog_description(DEFAULT_DESCRIPTION_PATH)
+    catalog = basic_motion.load_catalog(
+        basic_motion.DEFAULT_MATERIALS_PATH,
+        basic_motion.DEFAULT_ACTUATORS_PATH,
+        basic_motion.DEFAULT_BATTERIES_PATH,
+        **description.catalog_selection(),
+    )
+    electronics_power = 0.0
+    unknown = []
+    for item in catalog.electronics:
+        raw = str(item.properties.get("power_w", "")).strip()
+        if raw in {"", "—", "-"}:
+            unknown.append(item.name)
+        else:
+            electronics_power += float(raw)
+    try:
+        usable_wh = float(catalog.battery.properties["usable_capacity_wh"])
+    except (KeyError, ValueError) as exc:
+        raise ValueError(f"battery {catalog.battery.name}: usable_capacity_wh is required") from exc
+    return EnduranceBudget(
+        actuator_power_w=run.mean_power_w,
+        converter_efficiency=CONVERTER_EFFICIENCY,
+        electronics_power_w=electronics_power,
+        electronics_without_power_figure=tuple(unknown),
+        battery_name=catalog.battery.name,
+        battery_usable_wh=usable_wh,
+    )
+
+
+def print_power(mjcf_path: Path) -> dict[str, mujoco.PowerRecorder]:
+    recorders = measure_power(mjcf_path)
+    for motion, recorder in recorders.items():
+        mechanical = recorder.mechanical_energy_j / recorder.duration_s
+        idle = recorder.idle_energy_j / recorder.duration_s
+        print(f"{motion}: mean {recorder.mean_power_w:.1f} W = mechanical {mechanical:.1f} + winding loss "
+              f"{recorder.mean_power_w - mechanical - idle:.1f} + idle {idle:.1f}; peak {recorder.peak_power_w:.0f} W")
+    run = recorders["run"]
+    budget = endurance_budget(run)
+    print(f"battery power while running: {budget.battery_power_w:.1f} W = actuators {budget.actuator_power_w:.1f} W "
+          f"/ {budget.converter_efficiency:.2f} converter efficiency + electronics {budget.electronics_power_w:.1f} W")
+    print(f"{ENDURANCE_MINUTES:.0f} min of running needs {budget.required_wh(ENDURANCE_MINUTES):.1f} Wh; "
+          f"{budget.battery_name} has {budget.battery_usable_wh:.1f} Wh usable, which lasts "
+          f"{budget.endurance_minutes:.0f} min")
+    if budget.electronics_without_power_figure:
+        print(f"no power figure in the electronics list for: {', '.join(budget.electronics_without_power_figure)}")
+    if run.without_idle_figure:
+        print(f"no idle-current figure in the joint list for: {', '.join(run.without_idle_figure)}")
+    return recorders
+
+
 def print_interference(mjcf_path: Path, poses: int) -> mujoco.InterferenceSweep:
     """Sweep the joint ranges for actuator envelopes that run into each other and print the pairs."""
     sweep = mujoco.sweep_actuator_interference(mjcf_path, poses=poses)
@@ -293,14 +427,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--loads", action="store_true",
                         help="No window: simulate standing, both walks and the jump, and write their peak "
                              "ground reactions and actuator loads for the structural analysis.")
+    parser.add_argument("--power", action="store_true",
+                        help="No window: electrical power while standing and running, and the energy for the "
+                             "endurance target.")
     parser.add_argument("--interference", action="store_true",
                         help="No window: sweep the joint ranges for actuator envelopes that collide.")
     parser.add_argument("--poses", type=int, default=20000, help="With --interference: number of random poses.")
     args = parser.parse_args(argv)
-    if sum((args.jump, args.walk, args.loads, args.interference)) > 1:
-        parser.error("--walk, --jump, --loads and --interference are separate modes; pick one")
-    if args.loads or args.interference:
+    if sum((args.jump, args.walk, args.loads, args.interference, args.power)) > 1:
+        parser.error("--walk, --jump, --loads, --interference and --power are separate modes; pick one")
+    if args.loads or args.interference or args.power:
         case = build_default_case()
+        if args.power:
+            print_power(case.mjcf_path)
+            return 0
         if args.interference:
             print_interference(case.mjcf_path, args.poses)
             return 0

@@ -231,16 +231,18 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         case = view_mujoco.build_default_case()
         sweep = mujoco_contact.sweep_actuator_interference(case.mjcf_path, poses=20000, seed=0)
         self.assertEqual(sweep.stance_pairs, ())
-        # The one overlap left inside the joint limits: the toe actuators of a front and a rear
-        # leg on the same side, when the front leg swings back and the rear leg forward with both
-        # legs straight. Independent joint limits cannot exclude it without cutting the crouch.
+        # What is left inside the joint limits is rare and pose-coupled: a front leg swung back
+        # meeting a rear leg swung forward, or reaching the battery under the rear trunk.
+        # Independent joint limits cannot exclude these without cutting the crouch, so they are
+        # left to the motion (a's per-frame check and the interference monitor).
+        for pair in sweep.pairs:
+            self.assertLess(pair.pose_fraction, 0.005, pair)
+        frequent = [(p.first, p.second) for p in sweep.pairs if p.pose_fraction > 0.0002]
         allowed = {
             ("front_left_toe_bend", "rear_left_toe_bend"),
             ("front_right_toe_bend", "rear_right_toe_bend"),
         }
-        self.assertTrue({(p.first, p.second) for p in sweep.pairs} <= allowed, sweep.pairs)
-        for pair in sweep.pairs:
-            self.assertLess(pair.pose_fraction, 0.005)
+        self.assertTrue(set(frequent) <= allowed, frequent)
 
     def test_interference_check_sees_pairs_that_physics_contact_skips(self):
         case = view_mujoco.build_default_case()
@@ -282,6 +284,86 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         mujoco_contact.simulate_jump(case.mjcf_path, description, view_mujoco.JUMP_CROUCH_DROP_M, on_step=monitor)
         self.assertGreater(monitor.checked_poses, 100)
         self.assertEqual(monitor.pairs, {})
+
+    def test_electrical_power_of_standing_and_running(self):
+        case = view_mujoco.build_default_case()
+        recorders = view_mujoco.measure_power(case.mjcf_path)
+        stand, run = recorders["stand"], recorders["run"]
+        # Standing does no mechanical work; what it draws is idle current and holding losses.
+        self.assertLess(stand.mechanical_energy_j / stand.duration_s, 0.2)
+        self.assertGreater(stand.mean_power_w, stand.idle_energy_j / stand.duration_s)
+        # Running costs more than standing, and the three parts add up to the total.
+        self.assertGreater(run.mean_power_w, stand.mean_power_w)
+        self.assertGreater(run.mechanical_energy_j, 0.0)
+        self.assertGreaterEqual(run.energy_j, run.mechanical_energy_j + run.idle_energy_j - 1e-6)
+        self.assertAlmostEqual(sum(run.energy_by_joint_j.values()), run.energy_j, delta=1e-6 * run.energy_j)
+        self.assertGreater(run.peak_power_w, run.mean_power_w)
+        self.assertLess(run.mean_power_w, 200.0)
+
+    def test_selected_battery_lasts_the_endurance_target_while_running(self):
+        case = view_mujoco.build_default_case()
+        run = view_mujoco.measure_power(case.mjcf_path)["run"]
+        budget = view_mujoco.endurance_budget(run)
+        # The controller's power is in the electronics list and is part of the budget.
+        self.assertGreater(budget.electronics_power_w, 0.0)
+        self.assertAlmostEqual(
+            budget.battery_power_w,
+            run.mean_power_w / view_mujoco.CONVERTER_EFFICIENCY + budget.electronics_power_w, places=9)
+        self.assertGreater(budget.endurance_minutes, view_mujoco.ENDURANCE_MINUTES)
+        self.assertLess(budget.required_wh(view_mujoco.ENDURANCE_MINUTES), budget.battery_usable_wh)
+
+    def test_actuator_electrical_model_follows_the_joint_list(self):
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        catalog = mass_model.load_catalog(
+            mass_model.DEFAULT_MATERIALS_PATH,
+            mass_model.DEFAULT_ACTUATORS_PATH,
+            mass_model.DEFAULT_BATTERIES_PATH,
+            **description.catalog_selection(),
+        )
+        qdd = mass_model.actuator_electrical(catalog.actuators["CubeMars AKE40-6"])
+        self.assertAlmostEqual(qdd.torque_constant_nm_per_a, 5.5 / 8.0, places=9)
+        self.assertAlmostEqual(qdd.resistance_ohm, 1.66, places=9)
+        self.assertIsNone(qdd.idle_current_a)
+        # At the rated torque the current is close to the vendor's rated current of 2.5 A.
+        self.assertAlmostEqual(1.8 / qdd.torque_constant_nm_per_a, 2.5, delta=0.2)
+        servo = mass_model.actuator_electrical(catalog.actuators["Feetech STS3215 (12 V)"])
+        # No resistance in the list: taken so that the stall current flows at the nominal voltage.
+        self.assertAlmostEqual(servo.resistance_ohm, 12.0 / 2.7, places=9)
+        self.assertAlmostEqual(servo.power_w(0.0, 0.0), 12.0 * 0.18, places=9)
+        # Holding torque costs power without doing work; braking returns nothing.
+        self.assertGreater(qdd.power_w(1.0, 0.0), 0.0)
+        self.assertEqual(qdd.power_w(0.1, -50.0), 0.0)
+        with self.assertRaises(ValueError):
+            mass_model.actuator_electrical(catalog.actuators["TowerPro MG90S (4.8 V)"])
+
+    def test_battery_and_controller_are_drawn_and_checked_for_interference(self):
+        case = view_mujoco.build_default_case()
+        model = mujoco.MjModel.from_xml_path(str(case.mjcf_path))
+        description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
+        catalog = mass_model.load_catalog(
+            mass_model.DEFAULT_MATERIALS_PATH,
+            mass_model.DEFAULT_ACTUATORS_PATH,
+            mass_model.DEFAULT_BATTERIES_PATH,
+            **description.catalog_selection(),
+        )
+        battery = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "battery_envelope")
+        controller = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "controller_envelope")
+        self.assertGreaterEqual(battery, 0)
+        self.assertGreaterEqual(controller, 0)
+        expected = [float(catalog.battery.properties[f"dimensions_m.{axis}"]) / 2 for axis in "xyz"]
+        np.testing.assert_allclose(model.geom_size[battery], expected, atol=1e-9)
+        # Drawn only: no physical contact, no mass of their own.
+        for geom in (battery, controller):
+            self.assertEqual(int(model.geom_contype[geom]), 0)
+            self.assertEqual(int(model.geom_conaffinity[geom]), 0)
+        self.assertAlmostEqual(float(model.body_mass.sum()), case.ik_case.frames[0].model.total_mass_kg, places=8)
+        # They take part in the interference checks.
+        interference = mujoco_contact.interference_model(case.mjcf_path)
+        for name in ("battery_envelope", "controller_envelope"):
+            geom = mujoco.mj_name2id(interference, mujoco.mjtObj.mjOBJ_GEOM, name)
+            self.assertEqual(int(interference.geom_contype[geom]), 1, name)
+        sweep = mujoco_contact.sweep_actuator_interference(case.mjcf_path, poses=2000, seed=0)
+        self.assertEqual(sweep.stance_pairs, ())
 
     def test_motion_loads_are_exported_for_the_structure(self):
         import csv

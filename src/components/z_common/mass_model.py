@@ -1027,6 +1027,55 @@ def front_rear_actuator_clearance_m(placements: Mapping[str, ActuatorPlacement])
     return smallest
 
 
+@dataclass(frozen=True)
+class ActuatorElectrical:
+    """Electrical side of an actuator, from the joint list.
+
+    Current is proportional to torque: the peak current gives the peak torque. The winding loss
+    is I^2 R, with the vendor's phase resistance when the list has one; otherwise R is taken so
+    that the peak current is the stall current at the nominal voltage (a brushed-servo model).
+    `idle_current_a` is None when the vendor gives no figure.
+    """
+
+    name: str
+    nominal_voltage_v: float
+    torque_constant_nm_per_a: float
+    resistance_ohm: float
+    idle_current_a: float | None
+
+    def power_w(self, torque_nm: float, speed_rad_s: float) -> float:
+        """Electrical power drawn at this torque and speed. Nothing is fed back when braking."""
+        current = abs(torque_nm) / self.torque_constant_nm_per_a
+        drive = max(current * current * self.resistance_ohm + torque_nm * speed_rad_s, 0.0)
+        return drive + self.nominal_voltage_v * (self.idle_current_a or 0.0)
+
+
+def actuator_electrical(actuator: Actuator) -> ActuatorElectrical:
+    def number(column: str, required: bool) -> float | None:
+        raw = str(actuator.properties.get(column, "")).strip()
+        if raw in {"", "—", "-"}:
+            if required:
+                raise ValueError(f"{actuator.name}: joint list has no {column}; it is needed for the electrical model")
+            return None
+        try:
+            return float(raw)
+        except ValueError as exc:
+            raise ValueError(f"{actuator.name}: {column} {raw!r} is not numeric") from exc
+
+    voltage = number("nominal_voltage_v", True)
+    peak_current = number("peak_current_a", True)
+    if voltage <= 0.0 or peak_current <= 0.0:
+        raise ValueError(f"{actuator.name}: nominal_voltage_v and peak_current_a must be > 0")
+    resistance = number("winding_resistance_ohm", False)
+    return ActuatorElectrical(
+        name=actuator.name,
+        nominal_voltage_v=voltage,
+        torque_constant_nm_per_a=actuator.max_torque_nm / peak_current,
+        resistance_ohm=resistance if resistance is not None else voltage / peak_current,
+        idle_current_a=number("idle_current_a", False),
+    )
+
+
 def mounted_payload_position(
     placement: np.ndarray,
     mount_frame: str,

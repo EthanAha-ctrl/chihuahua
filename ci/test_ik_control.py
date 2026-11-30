@@ -120,7 +120,7 @@ class IkIKControlTest(unittest.TestCase):
             primitive="crawl_walk",
             cycles=1,
             step_length_m=0.030,
-            step_height_m=0.020,
+            step_height_m=0.018,  # the default crawl's foot lift, see view_mujoco.CRAWL_STEP_HEIGHT_M
         )
         self.assertEqual([frame.frame_index for frame in case.frames if not frame.safety.safe_to_execute], [])
         swing_frames = [frame for frame in case.frames if len(frame.support_legs) == 3]

@@ -1,12 +1,12 @@
 {
   "input_blobs": {
     "ci/commit_preflight.py": "973351807884bf491b3d1e8e5bb36a8ed9d26f37",
-    "pyproject.toml": "899c922bcafe0e260571aadfe047b58bb5026b13",
+    "pyproject.toml": "fa0579ae42367b284e8404b9bdc9244959405f37",
     "src/components/z_common/plot_actuator_mass_torque.py": "c75ff21e36504398a362fe4606b1966c19c5abaf",
-    "uv.lock": "482c8aeae3471ab402e73b563dc2ce41e9c3ae80",
-    "vendor/components/joint/lists.md": "dad656722c1d46932ee3a95b6058a2f71f53322e",
+    "uv.lock": "09f875a75b715dc9f52ec3b380c53b65e8e95345",
+    "vendor/components/joint/lists.md": "33c8cdcd35246564d4f23ca2c203a1ca781f1278",
     "vendor/components/motor/lists.md": "ad06b7caa73dab77dae2cac4b34501de8a710971"
   },
-  "output_blob": "41231959232f3dda0f41e1741a104dda73bac005",
-  "source_base_commit": "749dfe473ca44a6b6b0ad99baef3d1d7de8ad9be"
+  "output_blob": "82a6401660e743d19b2c6531ab3ebbfc2a00c277",
+  "source_base_commit": "cbeecbedc74c5758b7afbfdb7c6bb6e22dcbb252"
 }

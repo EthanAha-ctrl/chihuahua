@@ -671,6 +671,7 @@ def add_mujoco_assets(root: ET.Element) -> None:
     ET.SubElement(asset, "material", name="foot", rgba="0.95 0.45 0.14 1")
     ET.SubElement(asset, "material", name="payload", rgba="0.98 0.72 0.18 1")
     ET.SubElement(asset, "material", name="actuator_envelope", rgba="0.20 0.62 0.95 0.55")
+    ET.SubElement(asset, "material", name="payload_envelope", rgba="0.98 0.72 0.18 0.60")
     ET.SubElement(asset, "material", name="joint_stub", rgba="0.95 0.33 0.45 1")
     ET.SubElement(asset, "material", name="ground", rgba="0.22 0.24 0.27 1")
 
@@ -1235,6 +1236,66 @@ def add_actuator_envelope_geoms(
             ET.SubElement(bodies[body_name], "geom", type="box", pos=xml_vec(local),
                           xyaxes=xml_vec([*envelope.long_axis, *side]),
                           size=xml_vec([0.5 * value for value in envelope.size_m]), **common)
+    add_payload_envelope_geoms(bodies, model, catalog, body_origins)
+
+
+def payload_envelopes(
+    model: basic_motion.MassModel,
+    catalog: basic_motion.PhysicalCatalog,
+) -> tuple[tuple[str, str, np.ndarray, np.ndarray, np.ndarray, np.ndarray], ...]:
+    """Battery and electronics that have dimensions in their lists, as boxes.
+
+    Each entry: name, body, centre (world), size (x, y, z in the mount frame), and the mount
+    frame's forward and left axes. The centre is the mass element's position, so the box sits
+    where its mass is. Items without all three dimensions have no envelope.
+    """
+    pose = model.pose
+    waist_forward = normalized(pose.pitch_joint - pose.yaw_joint)
+    frames = {
+        "robot_free_root": (np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])),
+        "waist_pitch_body": (pose.front_forward, pose.front_left),
+        "waist_yaw_body": (waist_forward, normalized(np.cross(np.array([0.0, 0.0, 1.0]), waist_forward))),
+    }
+    elements = {element.name: element for element in model.elements}
+    sources = [("battery", f"battery_{catalog.battery.name}", catalog.battery.properties)]
+    sources += [(item.name, f"electronics_{item.name}", item.properties) for item in catalog.electronics]
+    result = []
+    for name, element_name, properties in sources:
+        raw = [str(properties.get(f"dimensions_m.{axis}", "")).strip() for axis in "xyz"]
+        if any(value in {"", "—", "-"} for value in raw):
+            continue
+        try:
+            size = np.array([float(value) for value in raw])
+        except ValueError as exc:
+            raise ValueError(f"{name}: dimensions_m {raw!r} are not numeric") from exc
+        if (size <= 0.0).any():
+            raise ValueError(f"{name}: dimensions_m must be > 0")
+        element = elements.get(element_name)
+        if element is None:
+            raise ValueError(f"mass model has no element {element_name}")
+        body = mass_element_body_name(element)
+        forward, left = frames[body]
+        result.append((name, body, np.array(element.com_m, dtype=float), size, forward, left))
+    return tuple(result)
+
+
+def add_payload_envelope_geoms(
+    bodies: Mapping[str, ET.Element],
+    model: basic_motion.MassModel,
+    catalog: basic_motion.PhysicalCatalog,
+    body_origins: Mapping[str, np.ndarray],
+) -> None:
+    """Draw the battery and the boards. Like the actuator envelopes: no contact, no mass, but
+    part of the interference checks."""
+    for name, body, centre, size, forward, left in payload_envelopes(model, catalog):
+        if body not in bodies or body not in body_origins:
+            raise ValueError(f"payload envelope {name}: body {body!r} is not in the model")
+        ET.SubElement(
+            bodies[body], "geom", type="box", name=f"{name}_envelope", material="payload_envelope",
+            pos=xml_vec(centre - np.array(body_origins[body], dtype=float)),
+            xyaxes=xml_vec([*forward, *left]), size=xml_vec(0.5 * size),
+            contype="0", conaffinity="0", group="2", mass="0",
+        )
 
 
 def add_colocated_joint_contact_excludes(root: ET.Element, world: ET.Element) -> None:
@@ -1993,6 +2054,66 @@ class InterferenceMonitor:
                          for geom in (contact.geom1, contact.geom2)]
                 pair = tuple(sorted(names))
                 self.pairs[pair] = max(self.pairs.get(pair, 0.0), -float(contact.dist))
+
+
+class PowerRecorder:
+    """Electrical power drawn by the actuators during a simulated motion.
+
+    Use it as the `on_step` callback of a simulation (it can be chained after another callback).
+    Per actuator the power is the winding loss plus the mechanical power it delivers, never
+    negative (nothing is fed back to the battery), plus its idle draw when the joint list has one.
+    """
+
+    def __init__(self, catalog: basic_motion.PhysicalCatalog, then: Any = None) -> None:
+        self._catalog = catalog
+        self._then = then
+        self._ready = False
+        self.duration_s = 0.0
+        self.energy_j = 0.0
+        self.peak_power_w = 0.0
+        self.energy_by_joint_j: dict[str, float] = {}
+        self.without_idle_figure: tuple[str, ...] = ()
+        # The same energy split three ways: mechanical work delivered (positive part only),
+        # idle draw, and the rest (winding loss, less what braking gives back to the windings).
+        self.mechanical_energy_j = 0.0
+        self.idle_energy_j = 0.0
+
+    def _prepare(self, model: Any) -> None:
+        import mujoco
+
+        self._joints = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, i).removesuffix("_motor")
+                        for i in range(model.nu)]
+        self._electrical = [basic_motion.actuator_electrical(basic_motion.actuator_for_joint(self._catalog, joint))
+                            for joint in self._joints]
+        joint_ids, self._ratio = actuator_transmissions(model)
+        self._dof = model.jnt_dofadr[joint_ids]
+        self.energy_by_joint_j = {joint: 0.0 for joint in self._joints}
+        self.without_idle_figure = tuple(sorted({e.name for e in self._electrical if e.idle_current_a is None}))
+        self._ready = True
+
+    def __call__(self, model: Any, data: Any) -> None:
+        if self._then is not None:
+            self._then(model, data)
+        if not self._ready:
+            self._prepare(model)
+        step = float(model.opt.timestep)
+        speeds = data.qvel[self._dof] * self._ratio
+        total = 0.0
+        for joint, electrical, torque, speed in zip(self._joints, self._electrical, data.actuator_force, speeds):
+            power = electrical.power_w(float(torque), float(speed))
+            self.energy_by_joint_j[joint] += power * step
+            total += power
+            self.mechanical_energy_j += max(float(torque) * float(speed), 0.0) * step
+            self.idle_energy_j += electrical.nominal_voltage_v * (electrical.idle_current_a or 0.0) * step
+        self.energy_j += total * step
+        self.duration_s += step
+        self.peak_power_w = max(self.peak_power_w, total)
+
+    @property
+    def mean_power_w(self) -> float:
+        if self.duration_s <= 0.0:
+            raise ValueError("nothing was recorded")
+        return self.energy_j / self.duration_s
 
 
 class PeakLoadRecorder:
