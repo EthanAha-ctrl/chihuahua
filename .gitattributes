@@ -1,0 +1,14 @@
+# Line endings: store LF in the repo and check out LF on every OS (Windows and Linux),
+# independent of each machine's core.autocrlf setting.
+* text=auto eol=lf
+
+# Vendor CAD exchange files: keep the original bytes (stored with CRLF upstream).
+*.STEP -text
+*.step -text
+
+# Binary assets.
+*.stl binary
+*.zip binary
+*.png binary
+*.pdf binary
+*.npz binary
