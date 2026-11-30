@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive pygame viewer for FEM OpenCourant whole-body FEM results."""
+"""Interactive pygame viewer for a solved OpenCourant snapshot FEM case."""
 
 from __future__ import annotations
 
@@ -21,8 +21,11 @@ except ModuleNotFoundError as exc:
 
 from src.components.z_common.dog_description import DEFAULT_DESCRIPTION_PATH, load_dog_description
 from src.components.z_common import mass_model as basic_motion
-from src.components.c_fem import opencourant_periodic_motion as fem
-RUN_DIR_DEFAULT = Path("artifacts/fem/opencourant_periodic_motion")
+from src.components.c_fem import opencourant_snapshot as fem
+RUN_DIR_DEFAULT = Path("artifacts/fem/snapshot/jump_peak_actuator_torque")
+GROUND_FORCE_COLOR = (255, 184, 103)
+# Length of the arrow drawn for the largest ground force.
+GROUND_FORCE_ARROW_M = 0.08
 CMAP = colormaps["seismic"]
 Point2 = tuple[int, int]
 Color = tuple[int, int, int]
@@ -67,32 +70,13 @@ class ViewerState:
     show_nodes: bool = True
     show_solver_nodes: bool = False
     show_grid: bool = True
-    show_torque: bool = True
+    show_loads: bool = True
     hover: HoverItem | None = None
-
-
-@dataclass(frozen=True)
-class TorqueOverlaySample:
-    joint: str
-    proximal_node: str
-    distal_node: str
-    torque_nm: float
-    axis: np.ndarray
-
-
-@dataclass(frozen=True)
-class TorqueOverlaySeries:
-    joint: str
-    proximal_node: str
-    distal_node: str
-    time_ms: np.ndarray
-    torque_nm: np.ndarray
-    axis: np.ndarray
 
 
 @dataclass
 class FemViewerData:
-    case: fem.PeriodicMotionCase
+    case: fem.SnapshotCase
     global_history: dict[str, np.ndarray]
     displacements: dict[str, np.ndarray]
     reactions: dict[str, np.ndarray]
@@ -101,8 +85,8 @@ class FemViewerData:
     element_strains: dict[str, np.ndarray]
     element_stresses_mpa: dict[str, np.ndarray]
     strain_source: str
-    torque_series: tuple[TorqueOverlaySeries, ...]
-    torque_norm_nm: float
+    ground_forces: tuple[fem.LoadPart, ...]
+    force_norm_n: float
 
 
 def wrap_angle(angle: float) -> float:
@@ -153,12 +137,6 @@ def project_points(
 
 def color_for_strain(strain: float, strain_norm: float) -> Color:
     value = 0.5 + 0.5 * abs(strain) / max(strain_norm, 1.0e-12)
-    rgba = CMAP(max(0.0, min(1.0, value)))
-    return tuple(int(max(0.0, min(1.0, channel)) * 255) for channel in rgba[:3])
-
-
-def color_for_torque(torque_nm: float, torque_norm_nm: float) -> Color:
-    value = abs(torque_nm) / max(torque_norm_nm, 1.0e-12)
     rgba = CMAP(max(0.0, min(1.0, value)))
     return tuple(int(max(0.0, min(1.0, channel)) * 255) for channel in rgba[:3])
 
@@ -310,45 +288,24 @@ def current_coords_mm(data: FemViewerData, frame_idx: int) -> dict[str, np.ndarr
 
 
 def current_element_strains(data: FemViewerData, coords: dict[str, np.ndarray], frame_idx: int) -> dict[str, float]:
-    if data.element_strains:
-        return {name: float(values[frame_idx]) for name, values in data.element_strains.items()}
-    return fem.member_strains(data.case, coords)
+    _ = coords
+    return {name: float(values[frame_idx]) for name, values in data.element_strains.items()}
 
 
-def sample_torque_overlay(
-    torque_series: tuple[TorqueOverlaySeries, ...], time_ms: float
-) -> tuple[TorqueOverlaySample, ...]:
-    samples: list[TorqueOverlaySample] = []
-    for series in torque_series:
-        if len(series.time_ms) == 0:
-            continue
-        torque_nm = float(np.interp(time_ms, series.time_ms, series.torque_nm))
-        axis = np.array(
-            [float(np.interp(time_ms, series.time_ms, series.axis[:, idx])) for idx in range(3)],
-            dtype=float,
-        )
-        axis_norm = float(np.linalg.norm(axis))
-        if axis_norm <= 1.0e-12:
-            continue
-        samples.append(
-            TorqueOverlaySample(
-                joint=series.joint,
-                proximal_node=series.proximal_node,
-                distal_node=series.distal_node,
-                torque_nm=torque_nm,
-                axis=axis / axis_norm,
-            )
-        )
-    return tuple(samples)
+def load_fraction(data: FemViewerData, frame_idx: int) -> float:
+    """How much of the load set is applied at a frame: it ramps up, then holds."""
+    return min(1.0, float(data.global_history["time"][frame_idx]) / data.case.ramp_ms)
 
 
-def current_torque_samples(data: FemViewerData, frame_idx: int) -> tuple[TorqueOverlaySample, ...]:
-    if not data.torque_series:
-        return ()
-    return sample_torque_overlay(data.torque_series, float(data.global_history["time"][frame_idx]))
+def ground_force_arrow_m(force_n: np.ndarray, force_norm_n: float, fraction: float) -> np.ndarray:
+    """Arrow drawn for a ground force, in metres: along the force, longest for the largest force."""
+    magnitude = float(np.linalg.norm(force_n))
+    if magnitude <= 0.0 or force_norm_n <= 0.0:
+        return np.zeros(3)
+    return force_n / magnitude * GROUND_FORCE_ARROW_M * fraction * magnitude / force_norm_n
 
 
-def add_torque_overlay_commands(
+def add_ground_force_commands(
     commands: list[DrawCommand],
     data: FemViewerData,
     state: ViewerState,
@@ -357,43 +314,20 @@ def add_torque_overlay_commands(
     mouse_pos: tuple[int, int],
     hover_candidates: list[HoverItem],
 ) -> None:
-    if not state.show_torque or data.torque_norm_nm <= 1.0e-12:
+    if not state.show_loads:
         return
-
-    for sample in current_torque_samples(data, state.frame_idx):
-        if sample.proximal_node not in coords or sample.distal_node not in coords:
+    fraction = load_fraction(data, state.frame_idx)
+    for load in data.ground_forces:
+        tip_m = coords[load.node] * 0.001
+        arrow_m = ground_force_arrow_m(load.force_n, data.force_norm_n, fraction)
+        if not np.any(arrow_m):
             continue
-        intensity = min(1.0, abs(sample.torque_nm) / data.torque_norm_nm)
-        color = color_for_torque(sample.torque_nm, data.torque_norm_nm)
-        width = max(2, int(round(2 + 3 * math.sqrt(intensity))))
-        radius = max(5, int(round(5 + 6 * math.sqrt(intensity))))
-        length_m = 0.014 + 0.048 * math.sqrt(intensity)
-
-        for node_name, sign in ((sample.proximal_node, -1.0), (sample.distal_node, 1.0)):
-            center_m = coords[node_name] * 0.001
-            vector_m = sample.axis * sign * length_m
-            add_projected_arrow(
-                commands,
-                state.camera,
-                screen_size,
-                center_m - 0.5 * vector_m,
-                center_m + 0.5 * vector_m,
-                color,
-                width,
-            )
-            point2 = add_ring_command(
-                commands,
-                state.camera,
-                screen_size,
-                center_m,
-                radius,
-                color,
-                label=sample.joint,
-            )
-            if point2 is not None:
-                hover_candidates.append(
-                    hover_item(f"{sample.joint} applied torque {sample.torque_nm:.4f} Nm", point2, mouse_pos)
-                )
+        # The arrow ends on the node it pushes.
+        add_projected_arrow(commands, state.camera, screen_size, tip_m - arrow_m, tip_m, GROUND_FORCE_COLOR, 4)
+        point2 = add_ring_command(commands, state.camera, screen_size, tip_m, 8, GROUND_FORCE_COLOR, label=load.node)
+        if point2 is not None:
+            hover_candidates.append(hover_item(
+                f"{load.node} ground force {fraction * float(np.linalg.norm(load.force_n)):.1f} N", point2, mouse_pos))
 
 
 def make_scene_commands(
@@ -453,7 +387,7 @@ def make_scene_commands(
             if point2 is not None:
                 hover_candidates.append(hover_item(node.name, point2, mouse_pos))
 
-    add_torque_overlay_commands(commands, data, state, coords, screen_size, mouse_pos, hover_candidates)
+    add_ground_force_commands(commands, data, state, coords, screen_size, mouse_pos, hover_candidates)
 
     state.hover = min(hover_candidates, key=lambda item: item.distance_px) if hover_candidates else None
     if state.hover and state.hover.distance_px > 18.0:
@@ -489,7 +423,7 @@ def draw_panel(screen: pygame.Surface, font: pygame.font.Font, small_font: pygam
             f"t={time_ms:.3f} ms | disp={max_disp:.3f} mm | strain={max_strain:.3e}"
         ),
         (
-            f"radius={data.case.deck.uniform_radius_mm:g} mm | elements={len(data.case.deck.members)} | "
+            f"{data.case.deck.material.name} | elements={len(data.case.deck.members)} | "
             f"nodes={len(data.case.deck.node_ids)} | {'paused' if state.paused else 'play'} x{state.playback_speed:.2g} | fps {fps:4.1f}"
         ),
     ]
@@ -497,12 +431,10 @@ def draw_panel(screen: pygame.Surface, font: pygame.font.Font, small_font: pygam
     if data.element_stresses_mpa:
         source_line += f" | max stress={max_stress:.2f} MPa"
     lines.append(source_line)
-    if data.torque_series:
-        samples = current_torque_samples(data, state.frame_idx)
-        hot = max(samples, key=lambda sample: abs(sample.torque_nm)) if samples else None
-        hot_text = f"{hot.joint} {hot.torque_nm:.3f} Nm" if hot is not None else "none"
+    if data.ground_forces:
         lines.append(
-            f"torque overlay {'on' if state.show_torque else 'off'} | applied max {data.torque_norm_nm:.3f} Nm | frame hot {hot_text}"
+            f"ground forces {'on' if state.show_loads else 'off'} | largest {data.force_norm_n:.1f} N | "
+            f"applied {100 * load_fraction(data, state.frame_idx):.0f}%"
         )
     if state.hover is not None:
         lines.append(f"hover: {state.hover.label}")
@@ -511,7 +443,7 @@ def draw_panel(screen: pygame.Surface, font: pygame.font.Font, small_font: pygam
             [
                 "mouse drag: rotate camera | wheel: zoom | p: screenshot",
                 "space: pause/play | left/right: step | home/end: first/last",
-                "m: mesh elements | n: joint nodes | s: solver nodes | t: torque overlay | g: grid | h: help | q/esc: quit",
+                "m: mesh elements | n: joint nodes | s: solver nodes | t: ground forces | g: grid | h: help | q/esc: quit",
             ]
         )
     y = panel.y + 14
@@ -550,134 +482,40 @@ def draw_seismic_legend(screen: pygame.Surface, small_font: pygame.font.Font, da
     screen.blit(max_label, (x + bar_width - max_label.get_width(), y - 24))
 
 
-def draw_torque_legend(screen: pygame.Surface, small_font: pygame.font.Font, data: FemViewerData, state: ViewerState) -> None:
-    if not state.show_torque or data.torque_norm_nm <= 1.0e-12:
-        return
-    _width, height = screen.get_size()
-    bar_width = 280
-    bar_height = 13
-    x = 28
-    y = height - 50
-    panel = pygame.Rect(x - 12, y - 28, bar_width + 24, 64)
-    pygame.draw.rect(screen, (19, 23, 29), panel, border_radius=7)
-    pygame.draw.rect(screen, (78, 89, 102), panel, width=1, border_radius=7)
-    title = small_font.render("applied joint torque replay", True, (231, 235, 240))
-    screen.blit(title, (x, y - 24))
-    for idx in range(bar_width):
-        t = idx / max(bar_width - 1, 1)
-        rgba = CMAP(t)
-        color = tuple(int(channel * 255) for channel in rgba[:3])
-        pygame.draw.line(screen, color, (x + idx, y), (x + idx, y + bar_height), 1)
-    pygame.draw.rect(screen, (220, 226, 235), pygame.Rect(x, y, bar_width, bar_height), width=1)
-    zero_label = small_font.render("0", True, (231, 235, 240))
-    max_label = small_font.render(f"{data.torque_norm_nm:.2f} Nm", True, (231, 235, 240))
-    screen.blit(zero_label, (x, y + bar_height + 5))
-    screen.blit(max_label, (x + bar_width - max_label.get_width(), y + bar_height + 5))
-
-
 def default_result_csv(run_dir: Path, run_name: str) -> Path:
-    csv_path = run_dir / f"{run_name}T01.csv"
-    if csv_path.is_file():
-        return csv_path
-    return run_dir / "fem_whole_body_periodic_motionT01.csv"
+    return run_dir / f"{run_name}T01.csv"
 
 
-def default_torque_csv(run_dir: Path) -> Path:
-    return run_dir / "basic_motion_torque_replay_loads.csv"
-
-
-def load_torque_overlay_series(path: Path) -> tuple[TorqueOverlaySeries, ...]:
-    if not path.is_file():
-        return ()
-
-    grouped: dict[tuple[str, str, str], list[tuple[float, float, np.ndarray]]] = {}
-    with path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            key = (row["joint"], row["proximal_node"], row["distal_node"])
-            axis = np.array([float(row["axis_x"]), float(row["axis_y"]), float(row["axis_z"])], dtype=float)
-            grouped.setdefault(key, []).append((float(row["time_ms"]), float(row["torque_nm"]), axis))
-
-    series: list[TorqueOverlaySeries] = []
-    for (joint, proximal_node, distal_node), values in grouped.items():
-        values.sort(key=lambda item: item[0])
-        time_ms = np.array([item[0] for item in values], dtype=float)
-        torque_nm = np.array([item[1] for item in values], dtype=float)
-        axis = np.array([item[2] for item in values], dtype=float)
-        series.append(
-            TorqueOverlaySeries(
-                joint=joint,
-                proximal_node=proximal_node,
-                distal_node=distal_node,
-                time_ms=time_ms,
-                torque_nm=torque_nm,
-                axis=axis,
-            )
-        )
-    return tuple(sorted(series, key=lambda item: (item.proximal_node, item.distal_node, item.joint)))
-
-
-def load_summary_value(summary: dict[str, Any], key: str, fallback: Any) -> Any:
-    value = summary.get(key, fallback)
-    return fallback if value is None else value
-
-
-def load_case(args: argparse.Namespace) -> fem.PeriodicMotionCase:
-    summary_path = args.run_dir / "opencourant_periodic_motion_summary.yaml"
-    summary: dict[str, Any] = {}
-    if summary_path.is_file():
-        import yaml
-
-        summary = yaml.safe_load(summary_path.read_text(encoding="utf-8")) or {}
-
-    timing = summary.get("timing", {})
-    counts = summary.get("counts", {})
+def load_case(args: argparse.Namespace) -> fem.SnapshotCase:
     description = load_dog_description(args.description)
     catalog = basic_motion.load_catalog(args.materials, args.actuators, args.batteries, **description.catalog_selection())
-    return fem.build_periodic_motion_case(
-        description,
-        catalog,
-        out_dir=args.run_dir,
-        run_name=args.run_name,
-        sample_count=int(load_summary_value(counts, "motion_samples", args.samples)),
-        solver_duration_ms=float(load_summary_value(timing, "solver_duration_ms", args.solver_duration_ms)),
-        viewer_start_seconds=float(load_summary_value(timing, "viewer_start_seconds", args.viewer_start_seconds)),
-        viewer_motion_seconds=float(load_summary_value(timing, "viewer_motion_seconds_sampled", args.viewer_motion_seconds)),
-        babble_scale=args.babble_scale,
-        motion_scale=args.motion_scale,
-        target_element_length_mm=float(summary.get("target_element_length_mm") or args.target_element_length_mm),
-        use_nominal_radius_for_massless_members=not args.minimum_radius_for_massless_members,
-        uniform_radius_mm=float(summary.get("uniform_radius_mm") or args.uniform_radius_mm),
-        case_name=args.case_name,
-        control_policy=str(summary.get("control_policy") or args.control_policy),
-        torque_scale=float(summary.get("torque_scale") or args.torque_scale),
-    )
+    return fem.load_case_from_run_dir(args.run_dir, description, catalog)
 
 
 def load_viewer_data(args: argparse.Namespace) -> FemViewerData:
     case = load_case(args)
-    result_csv = args.result_csv or default_result_csv(args.run_dir, args.run_name)
+    result_csv = args.result_csv or default_result_csv(args.run_dir, case.deck.run_name)
     if not result_csv.is_file():
-        raise SystemExit(f"result CSV not found: {result_csv}")
+        raise SystemExit(
+            f"result CSV not found: {result_csv}; solve the case with "
+            "`uv run python -m src.components.c_fem.opencourant_snapshot --solve`"
+        )
     global_history, displacements, reactions = fem.parse_displacement_history(result_csv, case.deck.node_ids)
     element_stresses_mpa, element_strains = fem.load_beam_resultant_strains(result_csv, case)
-    strain_source = "Radioss beam F/M outer-fiber strain" if element_strains else "displacement-derived strain proxy"
-    metrics = fem.result_metrics(case, displacements, reactions, element_strains or None)
-    strain_norm = max(float(np.nanmax(metrics["max_abs_strain"])), 1.0e-6)
-    torque_series = load_torque_overlay_series(args.torque_csv or default_torque_csv(args.run_dir))
-    torque_norm_nm = max((float(np.nanmax(series.torque_nm)) for series in torque_series), default=0.0)
+    metrics = fem.result_metrics(case, displacements, reactions, element_strains)
+    ground_forces = tuple(part for part in case.load_parts if part.kind == "contact")
     return FemViewerData(
         case=case,
         global_history=global_history,
         displacements=displacements,
         reactions=reactions,
         metrics=metrics,
-        strain_norm=strain_norm,
+        strain_norm=max(float(np.nanmax(metrics["max_abs_strain"])), 1.0e-6),
         element_strains=element_strains,
         element_stresses_mpa=element_stresses_mpa,
-        strain_source=strain_source,
-        torque_series=torque_series,
-        torque_norm_nm=torque_norm_nm,
+        strain_source=fem.STRAIN_SOURCE,
+        ground_forces=ground_forces,
+        force_norm_n=max((float(np.linalg.norm(part.force_n)) for part in ground_forces), default=0.0),
     )
 
 
@@ -727,7 +565,7 @@ def handle_key(event: pygame.event.Event, state: ViewerState, frame_count: int) 
     elif event.key == pygame.K_s:
         state.show_solver_nodes = not state.show_solver_nodes
     elif event.key == pygame.K_t:
-        state.show_torque = not state.show_torque
+        state.show_loads = not state.show_loads
     elif event.key == pygame.K_g:
         state.show_grid = not state.show_grid
     return True
@@ -738,7 +576,6 @@ def render_once(screen: pygame.Surface, font: pygame.font.Font, small_font: pyga
     commands = make_scene_commands(data, state, screen.get_size(), mouse_pos)
     render_commands(screen, commands)
     draw_panel(screen, font, small_font, data, state, fps)
-    draw_torque_legend(screen, small_font, data, state)
     draw_seismic_legend(screen, small_font, data)
     pygame.display.flip()
 
@@ -816,26 +653,13 @@ def run_viewer(args: argparse.Namespace) -> None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run-dir", type=Path, default=RUN_DIR_DEFAULT)
-    parser.add_argument("--run-name", default=fem.RUN_NAME)
+    parser.add_argument("--run-dir", type=Path, default=RUN_DIR_DEFAULT,
+                        help="Run directory of a solved snapshot case.")
     parser.add_argument("--result-csv", type=Path, default=None)
-    parser.add_argument("--torque-csv", type=Path, default=None)
     parser.add_argument("--description", type=Path, default=DEFAULT_DESCRIPTION_PATH)
     parser.add_argument("--materials", type=Path, default=basic_motion.DEFAULT_MATERIALS_PATH)
     parser.add_argument("--actuators", type=Path, default=basic_motion.DEFAULT_ACTUATORS_PATH)
     parser.add_argument("--batteries", type=Path, default=basic_motion.DEFAULT_BATTERIES_PATH)
-    parser.add_argument("--case-name", default="fem_viewer_periodic_motion")
-    parser.add_argument("--samples", type=int, default=25)
-    parser.add_argument("--solver-duration-ms", type=float, default=8.0)
-    parser.add_argument("--viewer-start-seconds", type=float, default=0.2)
-    parser.add_argument("--viewer-motion-seconds", type=float, default=0.005)
-    parser.add_argument("--babble-scale", type=float, default=1.0)
-    parser.add_argument("--motion-scale", type=float, default=1.0)
-    parser.add_argument("--target-element-length-mm", type=float, default=8.0)
-    parser.add_argument("--uniform-radius-mm", type=float, default=12.0)
-    parser.add_argument("--control-policy", default="basic_motion-torque-replay")
-    parser.add_argument("--torque-scale", type=float, default=1.0)
-    parser.add_argument("--minimum-radius-for-massless-members", action="store_true")
     parser.add_argument("--width", type=int, default=1440)
     parser.add_argument("--height", type=int, default=900)
     parser.add_argument("--fps", type=int, default=30)

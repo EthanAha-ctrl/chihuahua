@@ -107,7 +107,7 @@
 | joint_ranges_deg.head_claw.amp_deg | 18.0 | number |
 | joint_ranges_deg.head_claw.min_deg | -22.0 | number |
 | joint_ranges_deg.head_claw.max_deg | 28.0 | number |
-| build.structural_material | pla_plus | string |
+| build.structural_material | sugar_maple | string |
 | build.elastomer_material | tpu_95a | string |
 | build.actuators.waist_yaw | CubeMars AKE40-6 | string |
 | build.actuators.waist_pitch | CubeMars AKE40-6 | string |

@@ -31,6 +31,28 @@ DEFAULT_UNIFORM_RADIUS_MM = 8.0
 
 
 @dataclass(frozen=True)
+class StructuralMaterial:
+    """Linear-elastic properties of the structural material, read from the material table."""
+
+    name: str
+    density_kg_m3: float
+    youngs_modulus_pa: float
+    poisson_ratio: float
+
+
+def structural_material(catalog: basic_motion.PhysicalCatalog) -> StructuralMaterial:
+    """The catalog's selected structural material, with the properties the beam deck needs."""
+    material = catalog.materials[catalog.structural_material]
+    label = f"material {material.name}"
+    return StructuralMaterial(
+        name=material.name,
+        density_kg_m3=material.density_kg_m3,
+        youngs_modulus_pa=basic_motion.required_float(material.properties, "youngs_modulus_pa", label),
+        poisson_ratio=basic_motion.required_float(material.properties, "poisson_ratio", label),
+    )
+
+
+@dataclass(frozen=True)
 class BeamDeckMember:
     member: rods.RodMember
     beam_id: int
@@ -61,6 +83,7 @@ class BeamDeck:
     summary_path: Path
     poster_path: Path
     gif_path: Path
+    material: StructuralMaterial
     node_xyz_m: dict[str, np.ndarray] = field(default_factory=dict)
     node_interpolations: dict[str, tuple[str, str, float]] = field(default_factory=dict)
     target_element_length_mm: float | None = None
@@ -130,6 +153,8 @@ def build_beam_deck(
     target_element_length_mm: float | None = None,
     use_nominal_radius_for_massless_members: bool = False,
     uniform_radius_mm: float | None = None,
+    *,
+    material: StructuralMaterial,
 ) -> BeamDeck:
     out_dir.mkdir(parents=True, exist_ok=True)
     by_name = {node.name: node.xyz_m for node in rod_model.nodes}
@@ -147,7 +172,7 @@ def build_beam_deck(
     for node in rod_model.nodes:
         add_node(node.name, node.xyz_m, (node.name, node.name, 0.0))
 
-    density_kg_mm3 = 1240.0 * RADIOSS_DENSITY_SCALE
+    density_kg_mm3 = material.density_kg_m3 * RADIOSS_DENSITY_SCALE
     members: list[BeamDeckMember] = []
     beam_id = 1
     for member in rod_model.members:
@@ -214,6 +239,7 @@ def build_beam_deck(
         summary_path=out_dir / "opencourant_beam_deck_summary.yaml",
         poster_path=out_dir / "opencourant_whole_body_beam_deck_poster.png",
         gif_path=out_dir / "opencourant_whole_body_beam_deck.gif",
+        material=material,
         node_xyz_m=node_xyz_m,
         node_interpolations=node_interpolations,
         target_element_length_mm=target_element_length_mm,
@@ -223,11 +249,9 @@ def build_beam_deck(
 
 
 def write_starter(deck: BeamDeck) -> None:
-    material = deck.rod_model.source_model.geometry
-    _ = material
-    density = 1240.0 * RADIOSS_DENSITY_SCALE
-    youngs = 3.2e9 * RADIOSS_MODULUS_SCALE
-    poisson = 0.36
+    density = deck.material.density_kg_m3 * RADIOSS_DENSITY_SCALE
+    youngs = deck.material.youngs_modulus_pa * RADIOSS_MODULUS_SCALE
+    poisson = deck.material.poisson_ratio
 
     lines: list[str] = [
         "#RADIOSS STARTER",
@@ -241,7 +265,7 @@ def write_starter(deck: BeamDeck) -> None:
         "                  kg                  mm                  ms",
         "##",
         "/MAT/ELAST/1",
-        "PLA_PLUS_FEM_ELASTIC_PLACEHOLDER",
+        sanitize_title(f"{deck.material.name}_linear_elastic"),
         real20(density),
         f"{real20(youngs)}{real20(poisson)}",
         "##",
@@ -481,6 +505,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         args.target_element_length_mm,
         args.use_nominal_radius_for_massless_members,
         args.uniform_radius_mm,
+        material=structural_material(catalog),
     )
     write_deck(deck, make_gif=not args.no_gif, frames=args.frames, duration_ms=args.duration_ms)
 

@@ -538,8 +538,8 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         self.assertGreater(body_masses["neck_pitch_body"], 0.003)
         self.assertLess(body_masses["neck_pitch_body"], actuator_mass("neck_pitch"))
         self.assertGreaterEqual(body_masses["neck_yaw_body"], actuator_mass("neck_pitch") - 1e-9)
-        self.assertGreater(body_masses["head_upper_jaw_body"], 0.003)
-        self.assertGreater(body_masses["head_lower_jaw_body"], 0.003)
+        self.assertGreater(body_masses["head_upper_jaw_body"], 0.002)
+        self.assertGreater(body_masses["head_lower_jaw_body"], 0.002)
 
         root = ET.parse(case.mjcf_path).getroot()
         viewer_inertial_masses = [

@@ -20,7 +20,8 @@ class FemOpenCourantDeckTest(unittest.TestCase):
         )
         source = rod_model.build_basic_motion_model(description, catalog, "deck_test", 0.0, 0.0)
         rods = rod_model.build_whole_body_rod_model(source)
-        deck = opencourant_deck.build_beam_deck(rods, out_dir, "deck_test_beam")
+        deck = opencourant_deck.build_beam_deck(
+            rods, out_dir, "deck_test_beam", material=opencourant_deck.structural_material(catalog))
         opencourant_deck.write_deck(deck, make_gif=False, frames=1, duration_ms=65)
         return deck
 
