@@ -122,10 +122,15 @@ s 用于水平位移、后躯高度与足端高度；s_f 仅用于前躯高度�
 | 重定向一个数据集的全部片段 | `uv run python -m src.components.d_motion_annotation_and_ik.d2_retarget.retarget --dataset mann --all --jobs 16` |
 | 重定向指定片段 | `uv run python -m src.components.d_motion_annotation_and_ik.d2_retarget.retarget --dataset mann --clip D1_007_KAN01_001.bvh` |
 | 列出片段 | `uv run python -m src.components.d_motion_annotation_and_ik.d2_retarget.retarget --dataset dogml --list` |
-| 回放（MuJoCo 窗口，叠加目标点） | `uv run python -m src.components.d_motion_annotation_and_ik.d2_retarget.view artifacts/retarget/mann/D1_007_KAN01_001.npz` |
-| 输出静帧图 | 上一条命令加 `--image out.png --frames 0 150 300` |
+| 回放一个数据集（MuJoCo 窗口，源骨架叠加于本机，逐段自动播放） | `uv run python -m src.components.d_motion_annotation_and_ik.d2_retarget.view artifacts/retarget/mann` |
+| 自指定片段起回放 | `uv run python -m src.components.d_motion_annotation_and_ik.d2_retarget.view artifacts/retarget/mann/D1_007_KAN01_001.npz` |
+| 并排回放（源骨架平移 0.35 m） | 上一条命令加 `--offset 0 0.35` |
+| 录制 GIF（不开窗口） | 回放命令加 `--gif out.gif` |
+| 输出静帧图（不开窗口） | 回放命令加 `--image out.png --frames 0 150 300` |
 
-`--dataset` 取 `mann`、`dogml` 或 `interpet4d`。`--jobs` 为并行的进程数，默认 1；片段之间相互独立。数据集须先下载至 `artifacts/`（见 d1）。回放中，目标点以小球表示：支撑足为红色，摆动足为橙色，髋为蓝色，膝与踝为灰色，头部为绿色。
+`--dataset` 取 `mann`、`dogml` 或 `interpet4d`。`--jobs` 为并行的进程数，默认 1；片段之间相互独立。数据集须先下载至 `artifacts/`（见 d1）。窗口回放中，一段播完后自动进入目录内的下一段，末段之后回到首段；`--repeat` 改为在一段上循环。按键：右、左方向键切换至下一段、上一段，空格暂停，暂停时逗号与句号逐帧后退、前进，R 重播当前段。窗口左上角显示片段序号、名称、帧号与时间。
+
+回放沿用重定向工具的通行做法（如 GMR 的查看器）：将缩放后的源运动绘于本机所在的同一场景，相机跟随本机。场景为浅色主题（白色天空、浅灰地面）。源骨架以洋红色线段表示，按单一系数 s 缩放，保留动物自身的比例；它与本机在躯干长度和前躯高度上的差异，即第 3.2 节分部位缩放所作的修正。目标点以小球表示：支撑足为红色，摆动足为橙色，髋为蓝色，膝与踝为灰色，头部为绿色。`--no-skeleton` 与 `--no-targets` 分别关闭二者。回放时由 d1 重新读取源片段，故对应的数据集须在 `artifacts/` 中。
 
 在 16 核的 Fedora 主机上，`--jobs 16` 时 MANN 全集耗时 174 s，DogML 全集耗时 612 s。
 

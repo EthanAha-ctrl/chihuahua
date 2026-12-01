@@ -7,7 +7,7 @@ import mujoco
 import numpy as np
 
 from src.components.d_motion_annotation_and_ik.d1_prepare_dataset import viewer as datasets
-from src.components.d_motion_annotation_and_ik.d2_retarget import metrics, retarget
+from src.components.d_motion_annotation_and_ik.d2_retarget import metrics, retarget, view
 from src.components.d_motion_annotation_and_ik.d2_retarget.keypoints import LEGS, SKELETONS, LegJoints, SkeletonMap
 from src.components.d_motion_annotation_and_ik.d2_retarget.source import CONTACT, SWING, build_targets, target_names
 
@@ -173,6 +173,68 @@ class RetargetTest(unittest.TestCase):
             metrics.write_csv([{"clip": "a", "frames": 1.0}], path, merge=False)
             metrics.write_csv([{"clip": "b", "frames": 2.0}], path, merge=True)
             self.assertEqual(path.read_text(encoding="utf-8").splitlines(), ["clip,frames", "a,1.0", "b,2.0"])
+
+    def playlist(self, lengths, **options):
+        paths = [Path(f"clip{index}.npz") for index in range(len(lengths))]
+        opened = []
+
+        def loader(path):
+            opened.append(path.stem)
+            return {"qpos": np.zeros((lengths[paths.index(path)], 1)), "fps": 60.0}, None
+
+        return view.Playlist(paths, 0, loader, **options), opened
+
+    def test_playback_moves_on_to_the_next_clip_by_itself(self):
+        playlist, opened = self.playlist([3, 2])
+        seen = []
+        for _ in range(7):
+            seen.append((playlist.index, playlist.frame))
+            playlist.tick()
+        # Three frames of the first clip, two of the second, then the first again.
+        self.assertEqual(seen, [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (0, 0), (0, 1)])
+        self.assertEqual(opened, ["clip0", "clip1", "clip0"])
+
+    def test_playback_keys(self):
+        playlist, _opened = self.playlist([5, 5, 5])
+        playlist.key(view.KEY_RIGHT)
+        playlist.tick()
+        self.assertEqual((playlist.index, playlist.frame), (1, 0))
+        playlist.key(view.KEY_LEFT)
+        playlist.key(view.KEY_LEFT)
+        playlist.tick()
+        self.assertEqual(playlist.index, 2)  # before the first comes the last
+        playlist.tick()
+        playlist.key(view.KEY_SPACE)
+        playlist.tick()
+        playlist.tick()
+        self.assertEqual(playlist.frame, 1)  # paused: time stands still
+        playlist.key(view.KEY_PERIOD)
+        playlist.tick()
+        self.assertEqual(playlist.frame, 2)
+        playlist.key(view.KEY_COMMA)
+        playlist.tick()
+        self.assertEqual(playlist.frame, 1)
+        playlist.key(view.KEY_SPACE)
+        playlist.key(view.KEY_R)
+        playlist.tick()
+        self.assertEqual((playlist.index, playlist.frame), (2, 0))
+        self.assertIn("3/3  clip2", playlist.label()[0])
+
+    def test_playback_stays_on_one_clip_on_request(self):
+        playlist, opened = self.playlist([2, 2], repeat=True)
+        for _ in range(5):
+            playlist.tick()
+        self.assertEqual(playlist.index, 0)
+        self.assertEqual(opened, ["clip0"])
+
+    def test_light_theme_changes_only_what_is_drawn(self):
+        mjcf = retarget.robot_mjcf()
+        light = mujoco.MjModel.from_xml_string(view.light_theme(mjcf))
+        self.assertEqual((light.nq, light.nbody, light.ngeom), (self.model.nq, self.model.nbody, self.model.ngeom))
+        np.testing.assert_array_equal(light.jnt_range, self.model.jnt_range)
+        np.testing.assert_array_equal(light.body_pos, self.model.body_pos)
+        ground = mujoco.mj_name2id(light, mujoco.mjtObj.mjOBJ_GEOM, "ground")
+        self.assertGreater(light.mat_rgba[light.geom_matid[ground], :3].min(), 0.9)
 
     @unittest.skipUnless(datasets.ARCHIVE.is_file(), f"MANN archive not downloaded: {datasets.ARCHIVE}")
     def test_recorded_dog_walk_is_retargeted_within_the_joint_limits(self):

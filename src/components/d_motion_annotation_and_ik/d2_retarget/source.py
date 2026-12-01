@@ -122,6 +122,25 @@ def runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(edges[::2], edges[1::2]))
 
 
+def resting_heights(foot: Mapping[str, np.ndarray]) -> dict[str, float]:
+    """Height at which the hind feet and the fore feet come to rest, each pair by itself."""
+    return {end: float(np.percentile(np.minimum(foot[f"{end}_left"][:, 2], foot[f"{end}_right"][:, 2]), 2.0))
+            for end in ("rear", "front")}
+
+
+def scaled_skeleton(clip, skeleton: SkeletonMap, scale: float) -> np.ndarray:
+    """Every recorded joint at the robot's size, z up, the ground at z = 0: (T, J, 3).
+
+    One scale for the whole animal, so its own proportions are kept. This is the animal the
+    robot is compared with by eye; the targets of `build_targets` differ from it where the
+    robot's proportions do (the trunk length and the height of the fore quarters).
+    """
+    xyz = to_z_up(clip.xyz, clip.up_axis) * skeleton.metres_per_unit
+    foot = {leg: xyz[:, clip.names.index(skeleton.legs[leg].foot)] for leg in LEGS}
+    ground = min(resting_heights(foot).values())
+    return scale * (xyz - np.array([0.0, 0.0, ground]))
+
+
 def held_still(low_and_slow: np.ndarray, xy: np.ndarray, min_frames: int) -> np.ndarray:
     """The frames in which a foot rests: low, slow, and staying within REST_DRIFT_M of one spot.
 
@@ -186,8 +205,7 @@ def build_targets(clip, skeleton: SkeletonMap, robot: RobotDimensions) -> Target
     # The ground is where the feet come to rest. The recorded foot point sits at some height
     # inside the paw, and not at the same height on fore and hind feet, so each pair of feet
     # has its own resting height; the lower of the two is taken as the ground under the trunk.
-    rest = {end: float(np.percentile(np.minimum(foot[f"{end}_left"][:, 2], foot[f"{end}_right"][:, 2]), 2.0))
-            for end in ("rear", "front")}
+    rest = resting_heights(foot)
     ground = min(rest.values())
 
     def chain(origin: np.ndarray, leg: str) -> float:
