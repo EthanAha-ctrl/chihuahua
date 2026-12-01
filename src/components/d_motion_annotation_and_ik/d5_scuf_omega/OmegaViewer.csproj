@@ -20,7 +20,7 @@
   </ItemGroup>
   <Target Name="CheckNativeLibraries" BeforeTargets="PrepareForBuild">
     <Error Condition="!$([MSBuild]::IsOSPlatform('OSX')) And !$([MSBuild]::IsOSPlatform('Linux'))" Text="The native transport is built for macOS and Linux only." />
-    <Error Condition="$([MSBuild]::IsOSPlatform('OSX')) And (!Exists('$(OmegaNative)/libhidapi.dylib') Or !Exists('$(OmegaNative)/libusb-1.0.dylib'))" Text="Run ./build_native.zsh in d6_scuf_omega before building." />
-    <Error Condition="$([MSBuild]::IsOSPlatform('Linux')) And (!Exists('$(OmegaNative)/libhidapi.so') Or !Exists('$(OmegaNative)/libusb-1.0.so'))" Text="Run ./build_native.sh in d6_scuf_omega before building." />
+    <Error Condition="$([MSBuild]::IsOSPlatform('OSX')) And (!Exists('$(OmegaNative)/libhidapi.dylib') Or !Exists('$(OmegaNative)/libusb-1.0.dylib'))" Text="Run ./build_native.zsh in d5_scuf_omega before building." />
+    <Error Condition="$([MSBuild]::IsOSPlatform('Linux')) And (!Exists('$(OmegaNative)/libhidapi.so') Or !Exists('$(OmegaNative)/libusb-1.0.so'))" Text="Run ./build_native.sh in d5_scuf_omega before building." />
   </Target>
 </Project>
