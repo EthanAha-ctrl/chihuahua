@@ -71,14 +71,14 @@ G1–G4 暂时空置，不承担运动操作。
 
 ## 构建与运行
 
-程序支持 macOS 与 Linux（x86_64）。两个平台使用同一份 C# 源码、同一份 `packages.lock.json`（Avalonia 11.3.23 及其传递依赖），原生库取自同一组源码包：HIDAPI 0.15.0 与 libusb 1.0.29，按相同的 SHA-256 校验。平台之间的差别限于原生库的编译方式与设备访问权限。
+程序支持 macOS 与 Linux（x86_64）。两个平台使用同一份 C# 源码、同一份 `packages.lock.json`（Avalonia 11.3.23 及其传递依赖）、同一版本的 .NET SDK（9.0.101，由 `global.json` 固定，不允许前滚），原生库取自同一组源码包：HIDAPI 0.15.0 与 libusb 1.0.29，按相同的 SHA-256 校验。平台之间的差别限于原生库的编译方式与设备访问权限。
 
 | 项目 | macOS | Linux |
 | --- | --- | --- |
 | 原生库构建 | `./build_native.zsh` | `./build_native.sh` |
 | HIDAPI 后端 | IOKit（`mac/hid.c`） | hidraw（`linux/hid.c`） |
 | 产物（位于 `.tools/omega-native/`） | `libhidapi.dylib`、`libusb-1.0.dylib` | `libhidapi.so`、`libusb-1.0.so` |
-| .NET SDK | 本机已安装的 .NET 9 | 9.0.321，由 `build_native.sh` 按 SHA-512 校验后装入 `.tools/dotnet/` |
+| .NET SDK | 9.0.101（本机安装） | 9.0.101，由 `build_native.sh` 按 SHA-512 校验后装入 `.tools/dotnet/` |
 | 设备访问权限 | 向启动程序授予 Input Monitoring | 安装 `60-scuf-omega.rules` |
 | PC 模式下的 5 号接口 | 直接认领 | 内核的手柄驱动先行绑定该接口；程序认领时由 libusb 暂时解除绑定，释放后自动恢复 |
 

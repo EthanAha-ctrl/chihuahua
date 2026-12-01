@@ -30,10 +30,11 @@ fetch hidapi-0.15.0.tar.gz https://github.com/libusb/hidapi/archive/refs/tags/hi
   sha256 5d84dec684c27b97b921d2f3b73218cb773cf4ea915caee317ac8fc73cef8136
 fetch libusb-1.0.29.tar.bz2 https://github.com/libusb/libusb/releases/download/v1.0.29/libusb-1.0.29.tar.bz2 \
   sha256 5977fc950f8d1395ccea9bd48c06b3f808fd3c2c961b44b0c2e6e29fc3a70a85
-dotnet_sdk=9.0.321
+# The SDK version the project was verified with on macOS; global.json holds both platforms to it.
+dotnet_sdk=9.0.101
 fetch "dotnet-sdk-$dotnet_sdk-linux-x64.tar.gz" \
   "https://builds.dotnet.microsoft.com/dotnet/Sdk/$dotnet_sdk/dotnet-sdk-$dotnet_sdk-linux-x64.tar.gz" \
-  sha512 612bae8e90be6e69b65b904647b88a28d0d8c4d79ed4b208d9fdfa61ab34be57e6fd018ab46c3897dc08aad203380130e6af3e748f742a09aa11f8f189cab7e8
+  sha512 91b37efd64242e5f1f3c2025d183eb34e17f3a9271c5602f29ddf794845eee103723ef955ed869788ebf5a731e8ddc69328799c92c64cb118e1328d259a6ad01
 
 rm -rf "$native/hidapi-hidapi-0.15.0" "$native/libusb-1.0.29"
 tar -xzf "$native/hidapi-0.15.0.tar.gz" -C "$native"
