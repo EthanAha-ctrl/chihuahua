@@ -633,9 +633,13 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         self.assertLess(body_masses["front_left_toe_body"], actuator_mass("front_left_toe_bend"))
         self.assertGreaterEqual(body_masses["rear_right_hip_ab_body"], actuator_mass("rear_right_hip_pitch") - 1e-9)
         self.assertGreaterEqual(body_masses["rear_right_hip_pitch_body"], actuator_mass("rear_right_knee_bend") - 1e-9)
-        # The neck pitch actuator rides on the yaw link; the pitching neck link carries only itself.
-        self.assertGreater(body_masses["neck_pitch_body"], 0.003)
-        self.assertLess(body_masses["neck_pitch_body"], actuator_mass("neck_pitch"))
+        # The neck pitch actuator rides on the yaw link; the pitching neck link carries itself and
+        # whatever is mounted in the head frame, not the actuator.
+        head_payload = sum(battery.mass_kg for battery in catalog.batteries if battery.mount_frame == "head")
+        head_payload += sum(item.mass_kg for item in catalog.electronics if item.mount_frame == "head")
+        neck_link_alone = body_masses["neck_pitch_body"] - head_payload
+        self.assertGreater(neck_link_alone, 0.003)
+        self.assertLess(neck_link_alone, actuator_mass("neck_pitch"))
         self.assertGreaterEqual(body_masses["neck_yaw_body"], actuator_mass("neck_pitch") - 1e-9)
         self.assertGreater(body_masses["head_upper_jaw_body"], 0.002)
         self.assertGreater(body_masses["head_lower_jaw_body"], 0.002)
