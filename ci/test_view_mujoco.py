@@ -310,7 +310,15 @@ class ViewMujocoLauncherTest(unittest.TestCase):
             budget.battery_power_w,
             run.mean_power_w / view_mujoco.CONVERTER_EFFICIENCY + budget.electronics_power_w, places=9)
         self.assertGreater(budget.endurance_minutes, view_mujoco.ENDURANCE_MINUTES)
-        self.assertLess(budget.required_wh(view_mujoco.ENDURANCE_MINUTES), budget.battery_usable_wh)
+        # Each battery feeds its own load groups, stays within its continuous power, and holds
+        # enough for the endurance target; the actuators' power is split by supply rail.
+        self.assertAlmostEqual(budget.actuator_power_w, run.mean_power_w, places=9)
+        self.assertAlmostEqual(sum(run.mean_power_by_voltage_w.values()), run.mean_power_w, places=9)
+        self.assertGreaterEqual(len(budget.batteries), 1)
+        for battery in budget.batteries:
+            self.assertLessEqual(battery.power_w, battery.continuous_power_w, battery.slot)
+            self.assertLess(battery.required_wh(view_mujoco.ENDURANCE_MINUTES), battery.usable_wh, battery.slot)
+        self.assertEqual(budget.endurance_minutes, min(battery.endurance_minutes for battery in budget.batteries))
 
     def test_actuator_electrical_model_follows_the_joint_list(self):
         description = mass_model.load_dog_description(mass_model.DEFAULT_DESCRIPTION_PATH)
@@ -329,7 +337,7 @@ class ViewMujocoLauncherTest(unittest.TestCase):
         servo = mass_model.actuator_electrical(catalog.actuators["Feetech STS3215 (12 V)"])
         # No resistance in the list: taken so that the stall current flows at the nominal voltage.
         self.assertAlmostEqual(servo.resistance_ohm, 12.0 / 2.7, places=9)
-        self.assertAlmostEqual(servo.power_w(0.0, 0.0), 12.0 * 0.18, places=9)
+        self.assertAlmostEqual(servo.power_w(0.0, 0.0), 12.0 * 0.03, places=9)
         # Holding torque costs power without doing work; braking returns nothing.
         self.assertGreater(qdd.power_w(1.0, 0.0), 0.0)
         self.assertEqual(qdd.power_w(0.1, -50.0), 0.0)
@@ -346,20 +354,29 @@ class ViewMujocoLauncherTest(unittest.TestCase):
             mass_model.DEFAULT_BATTERIES_PATH,
             **description.catalog_selection(),
         )
-        battery = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "battery_envelope")
-        controller = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "controller_envelope")
-        self.assertGreaterEqual(battery, 0)
-        self.assertGreaterEqual(controller, 0)
-        expected = [float(catalog.battery.properties[f"dimensions_m.{axis}"]) / 2 for axis in "xyz"]
-        np.testing.assert_allclose(model.geom_size[battery], expected, atol=1e-9)
+        self.assertGreaterEqual(len(catalog.batteries), 1)
+        drawn = []
+        for battery in catalog.batteries:
+            geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"battery_{battery.slot}_envelope")
+            self.assertGreaterEqual(geom, 0, battery.slot)
+            expected = [float(battery.properties[f"dimensions_m.{axis}"]) / 2 for axis in "xyz"]
+            np.testing.assert_allclose(model.geom_size[geom], expected, atol=1e-9)
+            drawn.append(f"battery_{battery.slot}_envelope")
+        # Every electronics instance with three dimensions is drawn, the two cameras included.
+        for item in catalog.electronics:
+            if all(str(item.properties.get(f"dimensions_m.{axis}", "")).strip() not in {"", "—", "-"} for axis in "xyz"):
+                drawn.append(f"{item.name}_envelope")
+        self.assertIn("controller_envelope", drawn)
         # Drawn only: no physical contact, no mass of their own.
-        for geom in (battery, controller):
+        for name in drawn:
+            geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name)
+            self.assertGreaterEqual(geom, 0, name)
             self.assertEqual(int(model.geom_contype[geom]), 0)
             self.assertEqual(int(model.geom_conaffinity[geom]), 0)
         self.assertAlmostEqual(float(model.body_mass.sum()), case.ik_case.frames[0].model.total_mass_kg, places=8)
         # They take part in the interference checks.
         interference = mujoco_contact.interference_model(case.mjcf_path)
-        for name in ("battery_envelope", "controller_envelope"):
+        for name in drawn:
             geom = mujoco.mj_name2id(interference, mujoco.mjtObj.mjOBJ_GEOM, name)
             self.assertEqual(int(interference.geom_contype[geom]), 1, name)
         sweep = mujoco_contact.sweep_actuator_interference(case.mjcf_path, poses=2000, seed=0)

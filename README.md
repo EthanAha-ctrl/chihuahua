@@ -23,6 +23,7 @@ Get parts ready:
 - c. FEM/FEA on snapshots selected from MuJoCo joint-side actuation torque and contact-surface resultant force peaks; whole-body, local load-path, or both. The assumption is that when joint torque reaches maximum, the articulation takes the max force.
 - d. Human controlled motion annotation with Scuf Omega Wireless PlayStation joystick.
 - e. Task definition. Reward definition. RL framework.
+- f. Inference engine trial compile. Before the Hailo-8 hardware arrives, compile the self-trained FastViT weights with the Hailo Dataflow Compiler on an x86 host, and check parser success, context count, and post-quantization accuracy. Hailo-8 exposes no low-level programming interface and does not support custom operators, so an operator the compiler rejects cannot be patched by hand; the network has to be changed or split onto the host CPU. See [inference engine selection](vendor/components/ai_board/inference_engine_selection.md).
 
 ## Phase 2, the loop
 

@@ -103,8 +103,8 @@ class BuildDescription:
     # source of the structure's geometry and mass properties.
     structure_geometry_dir: Path
     actuators: dict[str, str]
-    battery_name: str
-    battery_mount: Mapping[str, Any]
+    # Battery slots: slot name -> {name, mount_frame, placement_m, feeds}.
+    battery_mounts: Mapping[str, Mapping[str, Any]]
     electronics_mounts: Mapping[str, Mapping[str, Any]]
     knee_springs: Mapping[str, Mapping[str, Any]]
     actuator_mounts: Mapping[str, float]
@@ -126,8 +126,7 @@ class DogDescription:
             "structural_material": self.build.structural_material,
             "elastomer_material": self.build.elastomer_material,
             "actuator_assignments": dict(self.build.actuators),
-            "battery_name": self.build.battery_name,
-            "battery_mount": self.build.battery_mount,
+            "battery_mounts": self.build.battery_mounts,
             "electronics_mounts": self.build.electronics_mounts,
             "knee_springs": self.build.knee_springs,
             "actuator_mounts": dict(self.build.actuator_mounts),
@@ -350,9 +349,20 @@ def _required_string(parent: Mapping[str, Any], key: str, label: str) -> str:
 def _load_build(data: Mapping[str, Any], base_dir: Path) -> BuildDescription:
     build = _required_mapping(data, "build", "description")
     actuators = _required_mapping(build, "actuators", "build")
-    battery = _required_mapping(build, "battery", "build")
+    batteries = _required_mapping(build, "batteries", "build")
     electronics = _required_mapping(build, "electronics", "build")
-    _required_mapping(battery, "placement_m", "build.battery")
+    battery_mounts = {}
+    for slot, item in batteries.items():
+        label = f"build.batteries.{slot}"
+        item = _mapping(item, label)
+        battery_mounts[str(slot)] = {
+            "name": _required_string(item, "name", label),
+            "mount_frame": _required_string(item, "mount_frame", label),
+            "placement_m": _required_mapping(item, "placement_m", label),
+            "feeds": _required_string(item, "feeds", label),
+        }
+    if not battery_mounts:
+        raise ValueError("build.batteries must define at least one battery slot")
     for name, item in electronics.items():
         _required_mapping(_mapping(item, f"build.electronics.{name}"), "placement_m", f"build.electronics.{name}")
     springs = _required_mapping(build, "knee_spring", "build")
@@ -364,9 +374,7 @@ def _load_build(data: Mapping[str, Any], base_dir: Path) -> BuildDescription:
         elastomer_material=_required_string(build, "elastomer_material", "build"),
         structure_geometry_dir=(base_dir / _required_string(build, "structure_geometry", "build")).resolve(),
         actuators={str(joint): _required_string(actuators, joint, "build.actuators") for joint in actuators},
-        battery_name=_required_string(battery, "name", "build.battery"),
-        battery_mount={"mount_frame": _required_string(battery, "mount_frame", "build.battery"),
-                       "placement_m": battery["placement_m"]},
+        battery_mounts=battery_mounts,
         electronics_mounts={str(name): item for name, item in electronics.items()},
         knee_springs=knee_springs,
         actuator_mounts={name: _required_float(mounts, name, "build.actuator_mounts") for name in ACTUATOR_MOUNT_FIELDS},

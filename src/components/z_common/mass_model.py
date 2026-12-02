@@ -54,16 +54,25 @@ class Actuator:
 
 @dataclass(frozen=True)
 class Battery:
+    """One battery in its slot. `feeds` names the load groups it powers: `electronics`, or
+    `actuators_<V>v` for the actuators whose joint-list nominal voltage is V."""
+
+    slot: str
     name: str
     mass_kg: float
     mount_frame: str
     placement_m: np.ndarray
+    feeds: tuple[str, ...]
     properties: Mapping[str, Any]
 
 
 @dataclass(frozen=True)
 class ElectronicsItem:
+    """One mounted electronics part. `name` is the instance (two cameras are two instances);
+    `item` is its row in the electronics list."""
+
     name: str
+    item: str
     mass_kg: float
     mount_frame: str
     placement_m: np.ndarray
@@ -113,7 +122,7 @@ class PhysicalCatalog:
     elastomer_material: str
     actuators: dict[str, Actuator]
     actuator_assignments: dict[str, str]
-    battery: Battery
+    batteries: list[Battery]
     electronics: list[ElectronicsItem]
     knee_springs: dict[str, KneeSpring]
     actuator_mounts: Mapping[str, float]
@@ -336,10 +345,15 @@ def placement_vector(parent: Mapping[str, Any], label: str) -> np.ndarray:
     )
 
 
+# Frames a battery or an electronics part can be fixed to. `head` turns with both neck joints;
+# its placement is local to the head hinge (x forward, y left, z up).
+MOUNT_FRAMES = ("rear", "waist", "front", "head")
+
+
 def mount_frame_value(parent: Mapping[str, Any], label: str) -> str:
     value = str(parent.get("mount_frame", "")).strip()
-    if value not in {"rear", "waist", "front"}:
-        raise ValueError(f"{label}.mount_frame must be one of rear, waist, front")
+    if value not in MOUNT_FRAMES:
+        raise ValueError(f"{label}.mount_frame must be one of {', '.join(MOUNT_FRAMES)}")
     return value
 
 
@@ -388,43 +402,49 @@ def load_actuators(
 
 
 def load_battery_and_electronics(
-    path: Path, *, battery_name: str | None = None,
-    battery_mount: Mapping[str, Any] | None = None,
+    path: Path, *, battery_mounts: Mapping[str, Mapping[str, Any]] | None = None,
     electronics_path: Path = DEFAULT_ELECTRONICS_PATH,
     electronics_mounts: Mapping[str, Mapping[str, Any]] | None = None,
-) -> tuple[Battery, list[ElectronicsItem]]:
-    batteries = _component_rows(path, "ID")
+) -> tuple[list[Battery], list[ElectronicsItem]]:
+    battery_rows = _component_rows(path, "ID")
     electronics_rows = _component_rows(electronics_path, "ID")
-    if battery_name is None:
-        raise ValueError(f"{path}: battery_name selection is required from the caller")
-    if battery_name not in batteries:
-        raise ValueError(f"{path}: unknown battery {battery_name!r}")
-    label = f"{path}: {battery_name}"
-    if battery_mount is None:
-        raise ValueError(f"{label}: battery_mount (mount_frame, placement_m) is required from the caller")
-    item = batteries[battery_name]
-    battery = Battery(name=battery_name, mass_kg=required_float(item, "mass_kg", label),
-                      mount_frame=mount_frame_value(battery_mount, label),
-                      placement_m=placement_vector(battery_mount, label), properties=item)
+    if not battery_mounts:
+        raise ValueError(f"{path}: battery_mounts selection (slot -> name, mount_frame, placement_m, feeds) "
+                         "is required from the caller")
+    batteries = []
+    for slot, mount in battery_mounts.items():
+        label = f"{path}: battery slot {slot}"
+        battery_name = str(mount.get("name", "")).strip()
+        if battery_name not in battery_rows:
+            raise ValueError(f"{label}: unknown battery {battery_name!r}")
+        feeds = tuple(part.strip() for part in str(mount.get("feeds", "")).split(",") if part.strip())
+        if not feeds:
+            raise ValueError(f"{label}: feeds is required (the load groups this battery powers)")
+        item = battery_rows[battery_name]
+        batteries.append(Battery(slot=str(slot), name=battery_name, mass_kg=required_float(item, "mass_kg", label),
+                                 mount_frame=mount_frame_value(mount, label),
+                                 placement_m=placement_vector(mount, label), feeds=feeds, properties=item))
     if electronics_mounts is None:
         raise ValueError(f"{electronics_path}: electronics_mounts selection is required from the caller; pass {{}} for no electronics")
     electronics = []
     for name, mount in electronics_mounts.items():
-        if name not in electronics_rows:
-            raise ValueError(f"{electronics_path}: unknown electronics component {name!r}")
+        # An instance names its row with `item`; without it the instance name is the row.
+        row_name = str(mount.get("item", name)).strip()
+        if row_name not in electronics_rows:
+            raise ValueError(f"{electronics_path}: unknown electronics component {row_name!r} (instance {name!r})")
         label = f"{electronics_path}: {name}"
-        item = electronics_rows[name]
-        electronics.append(ElectronicsItem(name=name, mass_kg=required_float(item, "mass_kg", label),
+        item = electronics_rows[row_name]
+        electronics.append(ElectronicsItem(name=name, item=row_name, mass_kg=required_float(item, "mass_kg", label),
                                           mount_frame=mount_frame_value(mount, label),
                                           placement_m=placement_vector(mount, label), properties=item))
-    return battery, electronics
+    return batteries, electronics
 
 
 def load_catalog(
     materials_path: Path, actuators_path: Path, batteries_path: Path, *,
     structural_material: str | None = None, elastomer_material: str | None = None,
-    actuator_assignments: Mapping[str, str] | None = None, battery_name: str | None = None,
-    battery_mount: Mapping[str, Any] | None = None,
+    actuator_assignments: Mapping[str, str] | None = None,
+    battery_mounts: Mapping[str, Mapping[str, Any]] | None = None,
     electronics_path: Path = DEFAULT_ELECTRONICS_PATH,
     electronics_mounts: Mapping[str, Mapping[str, Any]] | None = None,
     knee_springs: Mapping[str, Mapping[str, Any]] | None = None,
@@ -443,12 +463,12 @@ def load_catalog(
     materials, structural, elastomer = load_materials(
         materials_path, structural_material=structural_material, elastomer_material=elastomer_material)
     actuators, assignments = load_actuators(actuators_path, assignments=actuator_assignments)
-    battery, electronics = load_battery_and_electronics(
-        batteries_path, battery_name=battery_name, battery_mount=battery_mount,
+    batteries, electronics = load_battery_and_electronics(
+        batteries_path, battery_mounts=battery_mounts,
         electronics_path=electronics_path, electronics_mounts=electronics_mounts)
     return PhysicalCatalog(materials=materials, structural_material=structural,
                            elastomer_material=elastomer, actuators=actuators,
-                           actuator_assignments=assignments, battery=battery, electronics=electronics,
+                           actuator_assignments=assignments, batteries=batteries, electronics=electronics,
                            knee_springs=springs,
                            actuator_mounts={name: float(value) for name, value in actuator_mounts.items()},
                            tendons=tendons_from_mapping(tendons))
@@ -759,17 +779,11 @@ def structure_part_frames(
         frames[f"{leg}_lower"] = (chain.knee, shank @ basis)
         frames[f"{leg}_toe"] = (chain.toe_joint, toe @ basis)
 
-    gap = head.upper_hinge - head.lower_hinge
-    if float(np.linalg.norm(gap)) < 1e-9:
-        raise ValueError("the head's hinge gap is zero, so the head has no defined up direction")
-    head_up = normalized(gap)
-    neck = head.hinge - head.neck_origin
-    head_forward = normalized(neck - float(np.dot(neck, head_up)) * head_up)
-    head_left = np.cross(head_up, head_forward)
-    head_frame = np.column_stack([head_forward, head_left, head_up])
-    frames["head_neck"] = (head.neck_origin, head_frame)
-    frames["head_upper_hinge_mount"] = (head.hinge, head_frame)
-    frames["head_lower_hinge_mount"] = (head.hinge, head_frame)
+    head_basis = head_frame(head)
+    head_left = head_basis[:, 1]
+    frames["head_neck"] = (head.neck_origin, head_basis)
+    frames["head_upper_hinge_mount"] = (head.hinge, head_basis)
+    frames["head_lower_hinge_mount"] = (head.hinge, head_basis)
     for name, hinge, tip in (("head_upper_jaw", head.upper_hinge, head.upper_tip),
                              ("head_lower_jaw", head.lower_hinge, head.lower_tip)):
         along = normalized(tip - hinge)
@@ -1076,14 +1090,30 @@ def actuator_electrical(actuator: Actuator) -> ActuatorElectrical:
     )
 
 
+def head_frame(head: HeadChain) -> np.ndarray:
+    """Orientation of the head: columns are its forward, left and up directions. It turns with
+    both neck joints; the hinge mounts and anything mounted in the `head` frame are fixed in it."""
+    gap = head.upper_hinge - head.lower_hinge
+    if float(np.linalg.norm(gap)) < 1e-9:
+        raise ValueError("the head's hinge gap is zero, so the head has no defined up direction")
+    up = normalized(gap)
+    neck = head.hinge - head.neck_origin
+    forward = normalized(neck - float(np.dot(neck, up)) * up)
+    return np.column_stack([forward, np.cross(up, forward), up])
+
+
 def mounted_payload_position(
     placement: np.ndarray,
     mount_frame: str,
     pose: BodyPose,
     g: RobotGeometry,
     body_z_m: float,
+    head: HeadChain,
 ) -> tuple[np.ndarray, str]:
     world_up = v3(0.0, 0.0, 1.0)
+    if mount_frame == "head":
+        # Local to the head hinge: x forward, y left, z up.
+        return head.hinge + head_frame(head) @ np.asarray(placement, dtype=float), "head"
     if mount_frame == "front":
         local = placement - v3(g.waist_joint_spacing, 0.0, body_z_m)
         return (
@@ -1127,25 +1157,29 @@ def build_mass_model_from_chains(
 
     structure = structure_elements(description, structural, pose, legs, head)
 
-    battery_com, battery_mount = mounted_payload_position(
-        catalog.battery.placement_m,
-        catalog.battery.mount_frame,
-        pose,
-        g,
-        description.viewer.body_z_m,
-    )
     elements = [
         structure["front_body_shell"],
         structure["rear_body_shell"],
         structure["waist_link_shell"],
-        MassElement(
-            name=f"battery_{catalog.battery.name}",
-            kind="battery",
-            mass_kg=catalog.battery.mass_kg,
-            com_m=battery_com,
-            notes=f"{battery_mount} mounted placement from vendor/components/battery/lists.md",
-        ),
     ]
+    for battery in catalog.batteries:
+        battery_com, battery_mount = mounted_payload_position(
+            battery.placement_m,
+            battery.mount_frame,
+            pose,
+            g,
+            description.viewer.body_z_m,
+            head,
+        )
+        elements.append(
+            MassElement(
+                name=f"battery_{battery.slot}",
+                kind="battery",
+                mass_kg=battery.mass_kg,
+                com_m=battery_com,
+                notes=f"{battery_mount} mounted placement from vendor/components/battery/lists.md",
+            )
+        )
 
     for item in catalog.electronics:
         item_com, item_mount = mounted_payload_position(
@@ -1154,6 +1188,7 @@ def build_mass_model_from_chains(
             pose,
             g,
             description.viewer.body_z_m,
+            head,
         )
         elements.append(
             MassElement(
@@ -1398,6 +1433,9 @@ def estimate_torques(
 
     # The head claw actuator is in the front trunk (tendon drive), so the neck does not carry it.
     head_names = {"neck_link", "upper_claw_jaw", "lower_claw_jaw", "head_upper_hinge_mount", "head_lower_hinge_mount"}
+    # Batteries and electronics mounted in the head turn with both neck joints.
+    head_names |= {f"battery_{battery.slot}" for battery in catalog.batteries if battery.mount_frame == "head"}
+    head_names |= {f"electronics_{item.name}" for item in catalog.electronics if item.mount_frame == "head"}
     claw_names = {"upper_claw_jaw", "lower_claw_jaw"}
     raw["neck_yaw"] = (
         inertia_torque(
@@ -1663,7 +1701,7 @@ def summary_dict(
             "structural": catalog.structural_material,
             "elastomer": catalog.elastomer_material,
         },
-        "battery": catalog.battery.name,
+        "batteries": {battery.slot: battery.name for battery in catalog.batteries},
         "total_mass_kg": float(model.total_mass_kg),
         "com_m": {
             "x": float(model.com_m[0]),

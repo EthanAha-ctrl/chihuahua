@@ -1048,7 +1048,7 @@ def live_catalog_with_material_overlay(
         elastomer_material=base_catalog.elastomer_material,
         actuators=base_catalog.actuators,
         actuator_assignments=base_catalog.actuator_assignments,
-        battery=base_catalog.battery,
+        batteries=base_catalog.batteries,
         electronics=base_catalog.electronics,
         knee_springs=base_catalog.knee_springs,
         actuator_mounts=base_catalog.actuator_mounts,

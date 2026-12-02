@@ -3,9 +3,9 @@
 | Joint actuator | [joint/lists.md](joint/lists.md)                                                                                              | Sixteen actuator candidates with supplier sources: six QDD joint modules and ten lightweight servos                                    |
 | Motor          | [Motor parameters](motor/lists.md), [motor/](motor/), [source records](motor/sources.json), [geometry notes](motor/README.md) | CubeMars RI20 / RI30 supplier files; T-MOTOR MN4004 KV300 parameters and sources |
 | Battery        | [battery/lists.md](battery/lists.md)                                                                                          | Three prototype estimates; unverified                                            |
-| Electronics    | [electronics/lists.md](electronics/lists.md)                                                                                  | Four prototype estimates; unverified                                             |
+| Electronics    | [electronics/lists.md](electronics/lists.md), [camera selection](electronics/camera_selection.md) | Five entries: Raspberry Pi 5 controller stack, Kurokesu 477C-CSI-M12 camera, and three prototype estimates; unverified |
 | Material       | [material/lists.md](material/lists.md)                                                                                        | Five material estimates; not calibrated coupon data                              |
-| AI board       | [ai_board/lists.md](ai_board/lists.md)                                                                                        | 五个计算板候选                                                                          |
+| AI board       | [ai_board/lists.md](ai_board/lists.md), [inference engine selection](ai_board/inference_engine_selection.md) | 主机为 Raspberry Pi 5＋两颗 Hailo-8；三块 CAN 控制板对比；方案 C、D 两条路径待实物验证；未实机验证 |
 | Tendon         | [tendon/](tendon/)                                                                                                            | No candidates yet                                                                |
 
 ## Actuator

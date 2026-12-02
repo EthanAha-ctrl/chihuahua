@@ -514,6 +514,9 @@ def mass_element_body_name(element: basic_motion.MassElement) -> str:
             return "waist_pitch_body"
         if mount == "waist":
             return "waist_yaw_body"
+        if mount == "head":
+            # Fixed to the neck link, like the hinge mounts.
+            return "neck_pitch_body"
 
     raise ValueError(f"unmapped mass element: {element.name}")
 
@@ -1256,8 +1259,11 @@ def payload_envelopes(
         "waist_pitch_body": (pose.front_forward, pose.front_left),
         "waist_yaw_body": (waist_forward, normalized(np.cross(np.array([0.0, 0.0, 1.0]), waist_forward))),
     }
+    head_basis = basic_motion.head_frame(model.head)
+    frames["neck_pitch_body"] = (head_basis[:, 0], head_basis[:, 1])
     elements = {element.name: element for element in model.elements}
-    sources = [("battery", f"battery_{catalog.battery.name}", catalog.battery.properties)]
+    sources = [(f"battery_{battery.slot}", f"battery_{battery.slot}", battery.properties)
+               for battery in catalog.batteries]
     sources += [(item.name, f"electronics_{item.name}", item.properties) for item in catalog.electronics]
     result = []
     for name, element_name, properties in sources:
@@ -2072,6 +2078,8 @@ class PowerRecorder:
         self.energy_j = 0.0
         self.peak_power_w = 0.0
         self.energy_by_joint_j: dict[str, float] = {}
+        # Energy per supply rail: the actuators' nominal voltage, as in the joint list.
+        self.energy_by_voltage_j: dict[float, float] = {}
         self.without_idle_figure: tuple[str, ...] = ()
         # The same energy split three ways: mechanical work delivered (positive part only),
         # idle draw, and the rest (winding loss, less what braking gives back to the windings).
@@ -2088,6 +2096,7 @@ class PowerRecorder:
         joint_ids, self._ratio = actuator_transmissions(model)
         self._dof = model.jnt_dofadr[joint_ids]
         self.energy_by_joint_j = {joint: 0.0 for joint in self._joints}
+        self.energy_by_voltage_j = {e.nominal_voltage_v: 0.0 for e in self._electrical}
         self.without_idle_figure = tuple(sorted({e.name for e in self._electrical if e.idle_current_a is None}))
         self._ready = True
 
@@ -2102,6 +2111,7 @@ class PowerRecorder:
         for joint, electrical, torque, speed in zip(self._joints, self._electrical, data.actuator_force, speeds):
             power = electrical.power_w(float(torque), float(speed))
             self.energy_by_joint_j[joint] += power * step
+            self.energy_by_voltage_j[electrical.nominal_voltage_v] += power * step
             total += power
             self.mechanical_energy_j += max(float(torque) * float(speed), 0.0) * step
             self.idle_energy_j += electrical.nominal_voltage_v * (electrical.idle_current_a or 0.0) * step
@@ -2114,6 +2124,12 @@ class PowerRecorder:
         if self.duration_s <= 0.0:
             raise ValueError("nothing was recorded")
         return self.energy_j / self.duration_s
+
+    @property
+    def mean_power_by_voltage_w(self) -> dict[float, float]:
+        if self.duration_s <= 0.0:
+            raise ValueError("nothing was recorded")
+        return {voltage: energy / self.duration_s for voltage, energy in self.energy_by_voltage_j.items()}
 
 
 class PeakLoadRecorder:

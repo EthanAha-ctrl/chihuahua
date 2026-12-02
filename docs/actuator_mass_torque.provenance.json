@@ -4,9 +4,9 @@
     "pyproject.toml": "fa0579ae42367b284e8404b9bdc9244959405f37",
     "src/components/z_common/plot_actuator_mass_torque.py": "c75ff21e36504398a362fe4606b1966c19c5abaf",
     "uv.lock": "09f875a75b715dc9f52ec3b380c53b65e8e95345",
-    "vendor/components/joint/lists.md": "33c8cdcd35246564d4f23ca2c203a1ca781f1278",
+    "vendor/components/joint/lists.md": "a3558a1b0ec4890a5f7779098f15252f724bfe5e",
     "vendor/components/motor/lists.md": "ad06b7caa73dab77dae2cac4b34501de8a710971"
   },
-  "output_blob": "82a6401660e743d19b2c6531ab3ebbfc2a00c277",
-  "source_base_commit": "cbeecbedc74c5758b7afbfdb7c6bb6e22dcbb252"
+  "output_blob": "8ce4eb0ef68e479c1d5af635801b83b15fdad2f3",
+  "source_base_commit": "1971a70895cdebe13423ef24bdeb9ae9bd17c12e"
 }

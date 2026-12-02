@@ -32,7 +32,7 @@ LEG_ENDPOINT_FIELDS = {
     "solved_toe_y_m",
     "solved_toe_z_m",
 }
-VALID_MOUNT_FRAMES = {"rear", "waist", "front"}
+VALID_MOUNT_FRAMES = {"rear", "waist", "front", "head"}
 
 
 class BasicMotionAcceptanceTest(unittest.TestCase):
@@ -151,7 +151,9 @@ class BasicMotionAcceptanceTest(unittest.TestCase):
         description = mass_model.load_dog_description(REPO_ROOT / "vendor/reference/urdf/chihuahua/lists.md")
         build = description.build
 
-        self.assertIn(build.battery_mount["mount_frame"], VALID_MOUNT_FRAMES)
+        self.assertTrue(build.battery_mounts)
+        for slot, mount in build.battery_mounts.items():
+            self.assertIn(mount["mount_frame"], VALID_MOUNT_FRAMES, f"batteries.{slot}")
         self.assertTrue(build.electronics_mounts)
         for name, mount in build.electronics_mounts.items():
             self.assertIn("mount_frame", mount, f"electronics.{name}")
@@ -163,7 +165,8 @@ class BasicMotionAcceptanceTest(unittest.TestCase):
             REPO_ROOT / "vendor/components/battery/lists.md",
             **description.catalog_selection(),
         )
-        self.assertIn(catalog.battery.mount_frame, VALID_MOUNT_FRAMES)
+        for battery in catalog.batteries:
+            self.assertIn(battery.mount_frame, VALID_MOUNT_FRAMES)
         for item in catalog.electronics:
             self.assertIn(item.mount_frame, VALID_MOUNT_FRAMES)
 

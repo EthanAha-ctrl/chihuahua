@@ -1,6 +1,9 @@
-| ID | mass_kg | dimensions_m.x | dimensions_m.y | dimensions_m.z | nominal_voltage_v | usable_capacity_wh | peak_current_a | continuous_current_a | bms_protection_assumption | Status | Sources |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| lipo_2s_850mah | 0.052 | 0.06 | 0.031 | 0.017 | 7.4 | 5.0 | 25.0 | 12.0 | external low-voltage cutoff required | Prototype estimate; unverified |  |
-| lipo_3s_1500mah | 0.135 | 0.073 | 0.035 | 0.027 | 11.1 | 13.0 | 45.0 | 22.0 | external low-voltage cutoff required | Prototype estimate; unverified |  |
-| lipo_4s_2200mah | 0.24 | 0.105 | 0.035 | 0.033 | 14.8 | 29.0 | 70.0 | 35.0 | external low-voltage cutoff required | Prototype estimate; unverified |  |
-| iniu_p62_e1_20000mah_65w | 0.323 | 0.109 | 0.028 | 0.071 | 20.0 | 62.0 | 3.25 | 3.25 | built into the power bank | Vendor spec; usable capacity is the rated 73 Wh times an assumed 85% output efficiency; dimensions listed as length x thickness x width, the pack stands on edge | [INIU P62-E1](https://iniushop.com/products/iniu-p62-e1-power-bank-smallest-20000mah-65w) |
+| ID | mass_kg | dimensions_m.x | dimensions_m.y | dimensions_m.z | nominal_voltage_v | usable_capacity_wh | peak_current_a | continuous_current_a | bms_protection_assumption | Status | Sources | continuous_power_w |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| lipo_2s_850mah | 0.052 | 0.06 | 0.031 | 0.017 | 7.4 | 5.0 | 25.0 | 12.0 | external low-voltage cutoff required | Prototype estimate; unverified |  | — |
+| lipo_3s_1500mah | 0.135 | 0.073 | 0.035 | 0.027 | 11.1 | 13.0 | 45.0 | 22.0 | external low-voltage cutoff required | Prototype estimate; unverified |  | — |
+| lipo_4s_2200mah | 0.24 | 0.105 | 0.035 | 0.033 | 14.8 | 29.0 | 70.0 | 35.0 | external low-voltage cutoff required | Prototype estimate; unverified |  | — |
+| iniu_p62_e1_20000mah_65w | 0.323 | 0.109 | 0.028 | 0.071 | 20.0 | 62.0 | 3.25 | 3.25 | built into the power bank | Vendor spec; usable capacity is the rated 73 Wh times an assumed 85% output efficiency; dimensions listed as length x thickness x width, the pack stands on edge | [INIU P62-E1](https://iniushop.com/products/iniu-p62-e1-power-bank-smallest-20000mah-65w) | 65 |
+| iniu_p50_e1_10000mah_45w | 0.160 | 0.083 | 0.026 | 0.052 | 15.0 | 30.6 | 3.0 | 3.0 | built into the power bank | Vendor spec for mass and size (measured 158 g); highest PD profile is 15 V 3 A, there is no 20 V profile; usable capacity is the lower end of the measured 30.6-32.3 Wh (rated 37 Wh); dimensions listed as length x thickness x width, the pack stands on edge | [INIU P50-E1](https://iniushop.com/products/new-colorful-iniu-carry-p50-e1-power-bank-45w-smallest-10000mah), [techtest.org measurement](https://techtest.org/die-kompakteste-10-000-mah-powerbank-2025-die-iniu-p50-im-test) | 27 |
+
+`continuous_power_w`：能长时间维持的输出功率，用于按电池核算负载；"—"表示没有数据，用到该电池时必须先补上。P62-E1 取厂家的单口上限 65 W，持续放电的实测没有查到。P50-E1 标称 45 W，techtest.org 实测约 10 分钟后降到约 27 W，这里取 27 W。两款在两个口同时输出时都会降档（P62-E1 为 45 W＋20 W，P50-E1 退回 5 V、合计 15 W），所以每块 P50-E1 只当一路电源用。

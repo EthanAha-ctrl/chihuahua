@@ -266,31 +266,68 @@ def measure_power(mjcf_path: Path) -> dict[str, mujoco.PowerRecorder]:
 
 
 @dataclass(frozen=True)
-class EnduranceBudget:
-    """Where the battery's energy goes while running, and how long it lasts."""
+class BatteryLoad:
+    """What one battery powers while running, and how long it lasts doing so."""
 
+    slot: str
+    name: str
+    feeds: tuple[str, ...]
+    # At the actuators, before the converters between this battery and them.
     actuator_power_w: float
     converter_efficiency: float
     electronics_power_w: float
-    electronics_without_power_figure: tuple[str, ...]
-    battery_name: str
-    battery_usable_wh: float
+    usable_wh: float
+    # What the battery can deliver indefinitely; a power bank's headline rating may hold for
+    # minutes only.
+    continuous_power_w: float
 
     @property
-    def battery_power_w(self) -> float:
+    def power_w(self) -> float:
         return self.actuator_power_w / self.converter_efficiency + self.electronics_power_w
 
     @property
     def endurance_minutes(self) -> float:
-        return 60.0 * self.battery_usable_wh / self.battery_power_w
+        return 60.0 * self.usable_wh / self.power_w
 
     def required_wh(self, minutes: float) -> float:
-        return self.battery_power_w * minutes / 60.0
+        return self.power_w * minutes / 60.0
+
+
+@dataclass(frozen=True)
+class EnduranceBudget:
+    """Where the batteries' energy goes while running, and how long it lasts. Each battery
+    powers its own load groups; the robot stops when the first one is empty."""
+
+    batteries: tuple[BatteryLoad, ...]
+    electronics_without_power_figure: tuple[str, ...]
+
+    @property
+    def actuator_power_w(self) -> float:
+        return sum(battery.actuator_power_w for battery in self.batteries)
+
+    @property
+    def electronics_power_w(self) -> float:
+        return sum(battery.electronics_power_w for battery in self.batteries)
+
+    @property
+    def battery_power_w(self) -> float:
+        return sum(battery.power_w for battery in self.batteries)
+
+    @property
+    def endurance_minutes(self) -> float:
+        return min(battery.endurance_minutes for battery in self.batteries)
+
+
+def actuator_feed_name(voltage_v: float) -> str:
+    """The load group of the actuators on one supply rail, as written in a battery's `feeds`."""
+    return f"actuators_{voltage_v:g}v"
 
 
 def endurance_budget(run: mujoco.PowerRecorder) -> EnduranceBudget:
-    """Battery power while running: actuators through the converters, plus the electronics that
-    the electronics list gives a power figure for. Usable capacity comes from the battery list."""
+    """Battery power while running, per battery: the actuators it feeds through the converters,
+    plus the electronics it feeds (those the electronics list gives a power figure for). Usable
+    capacity and continuous power come from the battery list. Every load group has to be fed by
+    exactly one battery, and no battery may be asked for more than its continuous power."""
     description = load_dog_description(DEFAULT_DESCRIPTION_PATH)
     catalog = basic_motion.load_catalog(
         basic_motion.DEFAULT_MATERIALS_PATH,
@@ -306,18 +343,45 @@ def endurance_budget(run: mujoco.PowerRecorder) -> EnduranceBudget:
             unknown.append(item.name)
         else:
             electronics_power += float(raw)
-    try:
-        usable_wh = float(catalog.battery.properties["usable_capacity_wh"])
-    except (KeyError, ValueError) as exc:
-        raise ValueError(f"battery {catalog.battery.name}: usable_capacity_wh is required") from exc
-    return EnduranceBudget(
-        actuator_power_w=run.mean_power_w,
-        converter_efficiency=CONVERTER_EFFICIENCY,
-        electronics_power_w=electronics_power,
-        electronics_without_power_figure=tuple(unknown),
-        battery_name=catalog.battery.name,
-        battery_usable_wh=usable_wh,
-    )
+    groups = {"electronics": electronics_power}
+    actuator_groups = {actuator_feed_name(voltage): power for voltage, power in run.mean_power_by_voltage_w.items()}
+    groups.update(actuator_groups)
+    fed_by: dict[str, list[str]] = {group: [] for group in groups}
+    for battery in catalog.batteries:
+        for feed in battery.feeds:
+            if feed not in groups:
+                raise ValueError(f"battery slot {battery.slot}: feeds names {feed!r}, which is not a load group of "
+                                 f"this body; the load groups are {', '.join(sorted(groups))}")
+            fed_by[feed].append(battery.slot)
+    for group, slots in fed_by.items():
+        if len(slots) != 1:
+            raise ValueError(f"load group {group} must be fed by exactly one battery; it is fed by "
+                             f"{', '.join(slots) if slots else 'none'}")
+
+    def battery_number(battery: basic_motion.Battery, column: str) -> float:
+        raw = str(battery.properties.get(column, "")).strip()
+        try:
+            return float(raw)
+        except ValueError as exc:
+            raise ValueError(f"battery {battery.name}: {column} is required in the battery list, got {raw!r}") from exc
+
+    loads = []
+    for battery in catalog.batteries:
+        load = BatteryLoad(
+            slot=battery.slot,
+            name=battery.name,
+            feeds=battery.feeds,
+            actuator_power_w=sum(actuator_groups[feed] for feed in battery.feeds if feed in actuator_groups),
+            converter_efficiency=CONVERTER_EFFICIENCY,
+            electronics_power_w=electronics_power if "electronics" in battery.feeds else 0.0,
+            usable_wh=battery_number(battery, "usable_capacity_wh"),
+            continuous_power_w=battery_number(battery, "continuous_power_w"),
+        )
+        if load.power_w > load.continuous_power_w:
+            raise ValueError(f"battery slot {battery.slot} ({battery.name}) is asked for {load.power_w:.1f} W while "
+                             f"running, more than its continuous power of {load.continuous_power_w:.1f} W")
+        loads.append(load)
+    return EnduranceBudget(batteries=tuple(loads), electronics_without_power_figure=tuple(unknown))
 
 
 def print_power(mjcf_path: Path) -> dict[str, mujoco.PowerRecorder]:
@@ -328,12 +392,17 @@ def print_power(mjcf_path: Path) -> dict[str, mujoco.PowerRecorder]:
         print(f"{motion}: mean {recorder.mean_power_w:.1f} W = mechanical {mechanical:.1f} + winding loss "
               f"{recorder.mean_power_w - mechanical - idle:.1f} + idle {idle:.1f}; peak {recorder.peak_power_w:.0f} W")
     run = recorders["run"]
+    for voltage, power in sorted(run.mean_power_by_voltage_w.items()):
+        print(f"run, {actuator_feed_name(voltage)}: mean {power:.1f} W")
     budget = endurance_budget(run)
-    print(f"battery power while running: {budget.battery_power_w:.1f} W = actuators {budget.actuator_power_w:.1f} W "
-          f"/ {budget.converter_efficiency:.2f} converter efficiency + electronics {budget.electronics_power_w:.1f} W")
-    print(f"{ENDURANCE_MINUTES:.0f} min of running needs {budget.required_wh(ENDURANCE_MINUTES):.1f} Wh; "
-          f"{budget.battery_name} has {budget.battery_usable_wh:.1f} Wh usable, which lasts "
-          f"{budget.endurance_minutes:.0f} min")
+    for battery in budget.batteries:
+        print(f"battery {battery.slot} ({battery.name}) feeds {', '.join(battery.feeds)}: {battery.power_w:.1f} W "
+              f"= actuators {battery.actuator_power_w:.1f} W / {battery.converter_efficiency:.2f} converter efficiency "
+              f"+ electronics {battery.electronics_power_w:.1f} W; continuous limit {battery.continuous_power_w:.1f} W; "
+              f"{ENDURANCE_MINUTES:.0f} min needs {battery.required_wh(ENDURANCE_MINUTES):.1f} Wh of "
+              f"{battery.usable_wh:.1f} Wh usable, lasts {battery.endurance_minutes:.0f} min")
+    print(f"all batteries while running: {budget.battery_power_w:.1f} W; endurance {budget.endurance_minutes:.0f} min "
+          f"(the first battery to run empty)")
     if budget.electronics_without_power_figure:
         print(f"no power figure in the electronics list for: {', '.join(budget.electronics_without_power_figure)}")
     if run.without_idle_figure:

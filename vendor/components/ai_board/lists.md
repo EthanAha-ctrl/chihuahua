@@ -15,49 +15,59 @@
 | mjbots quad A1 / pi3hat 生态 | quad 提供机器人软硬件设计；pi3hat r4.5 提供 Pi 3 / 4 接口、5 路独立 CAN-FD 与 IMU       | 重点参考多总线调度、控制固件和硬件设计；quad 声明大部分文件 Apache-2.0，复用时按文件核对。关节协议需与本项目执行器匹配                                                            | [quad 源码与设计](https://github.com/mjbots/quad) · [pi3hat r4.5 文档](https://github.com/mjbots/pi3hat/blob/master/docs/reference.md)                                                                                                                                       |
 
 
-Dragon Q8B 最符合当前“更强 CPU＋连接 pi3hat”的需求。
+主机方案由 Dragon Q8B 改为 Raspberry Pi 5＋两颗 Hailo-8，选型依据见 [推理引擎选型](inference_engine_selection.md)。Hailo-8 承担视觉感知，模型以 FastViT 为主；VLM 不在该选型的覆盖范围内。运动策略仍在主机 CPU 上运行。下列两条路径并行保留，由实物测试决定取舍。
 
-|板卡|CPU|内存|板尺寸|40 针排针引出的完整 SPI 总线|接入 pi3hat 的方案|
+约束来源：
+
+- pi3hat 主机库经 `/dev/mem` 直接操作 BCM 外设寄存器，只为 Pi 4 及更早机型（含 Compute Module 4）写了外设基地址，其他机型抛出 `Unsupported Raspberry Pi`；截至 2026-11-25 的 master 与 1.1.0 变更日志没有 Pi 5／RP1 条目。[pi3hat.cc](https://github.com/mjbots/pi3hat/blob/master/lib/cpp/mjbots/pi3hat/pi3hat.cc)、[CHANGELOG](https://github.com/mjbots/pi3hat/blob/master/CHANGELOG.md)
+- Pi 5 的 GPIO／SPI 由 RP1 南桥经 PCIe 提供，寄存器布局与 BCM 不同。[RP1 介绍](https://www.raspberrypi.com/news/rp1-the-silicon-controlling-raspberry-pi-5-i-o-designed-here-at-raspberry-pi/)
+- 两颗 Hailo-8 采用 M.2 模组（HM218B1C2LAE，Key B+M，2280），经 [Seeed PCIe 3.0 Switch to dual M.2 HAT](https://www.seeedstudio.com/PCIe3-0-to-dual-M-2-hat-for-Raspberry-Pi-5-p-6358.html)（ASM2806）接入 Pi 5 的 PCIe 软排线。该板底置，不占 40 针排针；额定 5 V／3 A，其中顶针 2 A、软排线 1 A；厂家写明 Hailo 模组须为 Key B+M。官方 AI HAT+ 把芯片焊在板上，不能接入该板。[官方文档](https://www.raspberrypi.com/documentation/accessories/ai-hat-plus.html)
+- 机体 21 个执行器中，14 个 AKE40-6（外配 AK48-2405-2D-A2）走 CAN，7 个 STS3215 走 Feetech 半双工 TTL 串行总线；后者在任何方案下都需要单独的串口适配板。AK48-2405-2D-A2 的 CAN 协议与速率尚未记录。
+- pi3hat 的五路 CAN 中，四路为 5 Mbps CAN-FD，第五路为 125 kbps 低速口；可带关节的高速口为四路。[pi3hat README](https://github.com/mjbots/pi3hat)
+
+| 方案 | 主机 | CAN 链路（14 个 AKE40-6） | 舵机链路（7 个 STS3215） | Hailo-8 接入 | pi3hat 主机软件 | 主要代价 |
+|---|---|---|---|---|---|---|
+| C | Pi 5 | pi3hat r4.5，四路高速 | 另配串口适配板 | 两颗 M.2 模组＋Seeed 底置双 M.2 板 | 重写约 470 行硬件层（`Rpi3Gpio`、`PrimarySpi`、`AuxSpi`） | 移植后的时序需自行验证；无公开先例 |
+| D | Pi 5 | SocketCAN：两块 MCP2518FD HAT 共四路，或 USB CAN-FD | 另配串口适配板 | 两颗 M.2 模组＋Seeed 底置双 M.2 板 | 不使用 pi3hat | 需另配 IMU；关节协议在主机侧实现 |
+
+方案 C 的移植依据：pi3hat 协议要求最高 10 MHz、片选前后至少 3 µs 保持，片选由软件控制 GPIO 完成（[接口文档](https://github.com/mjbots/pi3hat/blob/master/docs/reference.md)）；Pi 5 上可经内核 `spidev` 或直接映射 RP1 寄存器实现，后者已有人跑通（[rpi5-rp1-spi](https://github.com/praktronics/rpi5-rp1-spi)）。移植后的通信周期与抖动没有数据。
+
+方案 D 的总线估算：14 个关节按 4＋4＋3＋3 分到四路，1 Mbps、8 字节帧下每路一轮收发约 1 ms。`mcp251xfd` 与 `gs_usb` 均为主线内核驱动；[Waveshare 2-CH CAN FD HAT](https://waveshare.com/wiki/2-CH_CAN_FD_HAT) 的两路挂在 SPI0 CS0／CS1，中断为 GPIO 25／24，该 HAT 在 Pi 5 上的专门说明没有查到。
+
+叠装：Seeed 双 M.2 板装在 Pi 5 底面，40 针排针留给 pi3hat 或 CAN HAT，同一套硬件可用于 C、D。该板尺寸 87 × 55 × 10 mm，不兼容官方外壳；它经顶针从 Pi 底部取 5 V，与顶置 HAT 同时使用的实测没有查到。
+
+Hailo-8 的性能定位（Model Zoo v2.20.0 官方数字，224×224）：`fastvit_sa12` 编译为单个 context，1114 FPS；`vit_base` 被切成 8 个 context，29 FPS。多 context 模型每次推理都要经 PCIe 换入各 context，在 Pi 5 的单通道链路上吞吐会进一步下降。Hailo-8（26 TOPS）与 Hailo-10H 的计算机视觉性能相当（[CNX Software 评测](https://www.cnx-software.com/2026/01/20/raspberry-pi-ai-hat-2-review-a-40-tops-ai-accelerator-tested-with-computer-vision-llm-and-vlm-workloads/)）。
+
+Hailo-8 及其 M.2 模组（[芯片数据手册 Rev 1.9.2](https://hailo.ai/hailo-files/hailo-8-datasheet-en/)、[Mouser 商品页](https://www.mouser.co.il/ProductDetail/Hailo/HM218B1C2LAE?qs=KLj0QfLrw0GOBuJ%2Bj0roEA%3D%3D)）：
+
+| 项目 | 数值 |
+|---|---|
+| 接口 | 模组 HM218B1C2LAE 为 M.2 Key B+M；芯片支持 PCIe Gen 1–3，×1／×2／×4；Pi 5 上为 ×1 |
+| 长度 | 2280；同价位的 HM218B1C2FAE 为 Key M，不适用于 Seeed 板 |
+| 功耗 | 芯片数据手册的测试工况为 3.4–4.7 W；两颗合计最高约 9.4 W |
+| 内存 | 无外部 DRAM 接口；管理 MCU 有 640 KB SRAM；NN 核的片上存储容量官方未披露 |
+| 软件 | HailoRT 4.x 驱动，Pi 5 上为 apt 包 `hailo-all`；与 Hailo-10H 的 `hailo-h10-all` 不能共存 |
+| 价格 | Mouser 约 US$169／颗（缓存页面，另有一处显示阶梯价 US$201–233） |
+
+方案 C、D 的 Pi 5 M.2 转接板候选（不占 40 针排针）。选定 Seeed 双 M.2 板；其余各行为单槽，只能装一颗：
+
+| 转接板 | 安装位置 | M.2 长度 | 3.3 V 供电 | 价格 | Hailo 相关报告 |
 |---|---|---|---|---|---|
-|[Dragon Q8B](https://radxa.com/products/dragon/q8b/)|Snapdragon 8cx Gen 3；4× Cortex-X1，3.0 GHz＋4× Cortex-A78，2.4 GHz|最高 32 GB LPDDR4X，128-bit|100 × 75 mm|4 路：SPI4、SPI9、SPI18、SPI20；均引出时钟、收发数据及片选|使用 SPI4＋SPI20，保留 pi3hat 原有两总线、三片选结构；移植主机驱动|
-|[Orion O6N](https://docs.radxa.com/en/orion/o6n)|CIX P1，12 核；4× A720，最高 2.6 GHz＋4× A720，最高 2.4 GHz＋4× A520，最高 1.8 GHz|最高 64 GB LPDDR5，128-bit|120 × 120 mm|1 路 SPI2，2 个硬件片选|可评估将三颗 MCU 接到同一 SPI 总线，增加 GPIO 片选；需重排接线、移植驱动，三颗 MCU 的通信全部串行|
-|[Orion O6](https://docs.radxa.com/en/orion/o6)|CIX P1，12 核；CPU 配置与 O6N 相同|最高 64 GB LPDDR5，128-bit|170 × 170 mm|1 路 SPI2，2 个硬件片选|与 O6N 相同；更大的板型提供 PCIe 4.0 ×8 插槽，适合需要额外扩展卡的系统|
+| ==[Seeed PCIe 3.0 Switch to dual M.2 HAT](https://www.seeedstudio.com/PCIe3-0-to-dual-M-2-hat-for-Raspberry-Pi-5-p-6358.html)== | 底置，双槽，ASM2806 交换芯片 | 2230／2242／2260／2280 | 额定 5 V／3 A：顶针 2 A＋软排线 1 A | 首发约 US$45 | 厂家写明支持 Hailo-8／8L，仅限 Key B+M；宣传场景为一颗 Hailo 加一块 SSD，两颗 Hailo-8 同插的实测没有查到 |
+| Geekworm X1002 | 底置 | 2230／2242／2260／2280 | 经顶针从 Pi 底部取 5 V，转 3.3 V，标称 3–3.5 A（两处来源数值不一） | 没有读到 | 厂家表中 Hailo-8 为未测试；Hailo-10H 没有找到 |
+| Pimoroni NVMe Base | 底置 | 2230／2242／2260／2280 | 仅经 PCIe 软排线取电，上限 5 W | £13.50 | 发布稿称支持 M.2 AI 加速器；具体报告没有找到 |
+| Pineboards HatDrive! Bottom | 底置 | 2230／2242／2280 | 带独立 5 V 输入 | 没有读到 | Hailo 官方指南列为支持 Hailo-8；厂商已停业，仅余分销库存 |
+| [Waveshare PCIe TO M.2 Board (C)](https://www.waveshare.com/pcie-to-m.2-board-c.htm) | 侧置 | 页面两处分别写 2230–2280 与仅 2280 | 软排线取电，可加辅助电源线 | US$8.49 | 没有找到 |
+| Geekworm X1001（对照） | 顶置 | 2230–2280 | 没有读到 | 没有读到 | Hailo 员工推荐用于 2280 版 Hailo-10H |
 
-CPU 性能公布的 Geekbench 6 数据如下：
+两颗 Hailo-8 合计最高约 9.4 W，在 Seeed 板的 15 W 额定之内，高于 Pi 5 PCIe 软排线自身的 5 W 预算，须依靠顶针取电。Seeed 板带 PCIe 交换芯片：Hailo 社区有一例 Hailo-10H 经转接板运行 LLM 出现 CRC 错误、直插 M.2 槽正常的报告（[线程](https://community.hailo.ai/t/hailo10h-with-raspberry-pi-5/18221)），Hailo 员工称带 PCIe switch 的转接板可靠性较差；该问题在两颗 Hailo-8 上是否出现就不知道了。
 
-| 板卡／测试内存             | 单核    | 多核    |
-| ------------------- | ----- | ----- |
-| ROCK 5B／8 GB，RK3588 | 849   | 3,043 |
-| Dragon Q8B／32 GB    | 1,683 | 7,058 |
-| Orion O6N／32 GB     | 1,327 | 6,954 |
+实物验证项：
 
-Q8B 还有一个直接相关的优势：所需 SPI 信号的物理针脚与 pi3hat 对得上。
-
-| pi3hat 连接对象 | pi3hat 原来的主机接口 | Q8B 可用接口  | 对应物理针脚                                       |
-| ----------- | -------------- | --------- | -------------------------------------------- |
-| MCU 1       | SPI1，CS0       | SPI4，CS0  | MISO 35、MOSI 38、CLK 40、CS 12 |
-| MCU 2       | SPI1，CS1       | SPI4，CS1  | MISO 35、MOSI 38、CLK 40、CS 11 |
-| MCU 3       | SPI0，CS0       | SPI20，CS0 | MISO 21、MOSI 19、CLK 23、CS 24 |
-
-Q8B 原理图也显示相关 SPI 信号经过板载电平转换后，以 3.3 V 引出。
-软件工作主要包括启用对应 SPI、配置片选和 GPIO，以及实现 pi3hat 主机通信后端。[pi3hat 接口定义](https://github.com/mjbots/pi3hat/blob/master/docs/reference.md#board-level-documentation)、[Q8B 引脚表](https://docs.radxa.com/en/dragon/q8b/hardware-use/pin-gpio)、[Q8B 原理图，第 37 页](https://dl.radxa.com/dragon/q8b/hw/radxa_dragon_q8b_schematic_v1.30.pdf)。
-供电需要单独安排：Q8B 使用 USB-C PD 或 12–20 V 输入，原来 pi3hat 给树莓派提供的 5 V 供电方式不能直接照搬。
-
-电气上可以按原针位连接，无需重排 SPI 接线或增加电平转换板。实际叠装需要安排好供电，并为 Q8B 的散热器留出高度。
-
-| 核对项           | Dragon Q8B 与 pi3hat r4.5 的对应情况                 | 对直接叠插的影响                 |
-| ------------- | ---------------------------------------------- | ------------------------ |
-| 接口规格          | 均为 2×20、2.54 mm 接口                             | 接插件规格匹配                  |
-| MCU 1、2 的 SPI | Q8B SPI4：MISO 35、MOSI 38、CLK 40；CS0 12、CS1 11  | 与 pi3hat 原针位一致           |
-| MCU 3 的 SPI   | Q8B SPI20：MISO 21、MOSI 19、CLK 23、CS0 24        | 与 pi3hat 原针位一致           |
-| 五根 IRQ        | pi3hat 使用 37、29、15、16、18；Q8B 对应位置均可配置为 GPIO 输入 | 可以保留原针位；软件须关闭这些针脚的其他复用功能 |
-| 信号电平          | Q8B 板载转换器将相关信号转换至 3.3 V；pi3hat 使用 3.3 V 逻辑     | 无需外置电平转换                 |
-| 逻辑电源与地        | 1、17 为 3.3 V，地线位置一致；pi3hat 的逻辑电路由主机 3.3 V 供电   | 供电方向匹配                   |
-| 5 V 电源        | 两板的 2、4 针会直接相连；pi3hat 接 XT30 电源后会向此处输出 5 V     | 必须选定供电方案，避免两路电源输出直接并联    |
-
-针位依据：[Q8B 引脚表](https://docs.radxa.com/en/dragon/q8b/hardware-use/pin-gpio)、[pi3hat 接口说明](https://github.com/mjbots/pi3hat/blob/master/docs/reference.md#board-level-documentation)、[pi3hat 原理图](https://github.com/mjbots/pi3hat/blob/master/hw/r4.5/pi3_hat.sch)。Q8B 的板载电平转换及排针供电见官方原理图第 37 页：/tmp/q8b-pi3hat-review/radxa_dragon_q8b_schematic_v1.30.pdf
-最简单的供电方案是：Q8B 独立供电，pi3hat 的 XT30 不接电。pi3hat 从排针取得 3.3 V，关节另外供电。mjbots 官方明确说明，XT30 并非 pi3hat 运行的必要电源入口。[官方供电说明]([https://github.com/mjbots/pi3hat#](https://github.com/mjbots/pi3hat#) do-i-need-to-use-the-xt-30-input-connector)
-安装方案应采用现成 40 针加高连接器＋支撑柱，高度按实际散热器选择。二维布局见：/tmp/q8b-pi3hat-review/radxa_dragon_q8b_2d_dimensions_v1.30.pdf
+| 方案 | 硬件 | 首先验证 |
+|---|---|---|
+| C | Pi 5、两颗 Hailo-8 M.2 模组＋Seeed 双 M.2 板、pi3hat r4.5、逻辑分析仪 | 移植后的 SPI 时序与通信周期；`hailortcli scan` 能否识别两颗；双芯同跑时有无 PCIe 错误；底置板与 pi3hat 同时工作时的供电 |
+| D | Pi 5、两颗 Hailo-8 M.2 模组＋Seeed 双 M.2 板、两块 2-CH CAN FD HAT 或 USB CAN-FD 适配器、IMU 模块 | 四路 SocketCAN 的周期与抖动；`hailortcli scan` 能否识别两颗；双芯同跑时有无 PCIe 错误；底置板与 CAN HAT 同时工作时的供电 |
 
 ---
 
