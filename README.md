@@ -19,11 +19,14 @@ To make it happen, the project comes in two phases.
 Get parts ready:
 
 - a. Basic motion with given geometry;
-- b. Mujoco sim with gravity and landing plane;
-- c. FEM/FEA on snapshots selected from MuJoCo joint-side actuation torque and contact-surface resultant force peaks; whole-body, local load-path, or both. The assumption is that when joint torque reaches maximum, the articulation takes the max force.
-- d. Human controlled motion annotation with Scuf Omega Wireless PlayStation joystick.
-- e. Task definition. Reward definition. RL framework.
+- b. Mujoco sim with gravity and landing plane. The model carries an IMU on each leg and on the head (nose), and outputs their angular velocity and linear acceleration;
+- c. FEM/FEA on snapshots selected from MuJoCo joint-side actuation torque and contact-surface resultant force peaks; whole-body, local load-path, or both. The assumption is that when joint torque reaches maximum, the articulation takes the max force. Each IMU enters as a lumped mass at its attachment node.
+- d. Human controlled motion annotation with Scuf Omega Wireless PlayStation joystick. The IMU readings from b are part of the robot state recorded in the annotated experience.
+- e. Task definition. Reward definition. RL framework. The IMU readings from b are a state input of the policy.
 - f. Inference engine trial compile. Before the Hailo-8 hardware arrives, compile the self-trained FastViT weights with the Hailo Dataflow Compiler on an x86 host, and check parser success, context count, and post-quantization accuracy. Hailo-8 exposes no low-level programming interface and does not support custom operators, so an operator the compiler rejects cannot be patched by hand; the network has to be changed or split onto the host CPU. See [inference engine selection](vendor/components/ai_board/inference_engine_selection.md).
+- g. Tactile sensor. Sensor selection, placement, and its contact model in MuJoCo.
+- h. E-nose sensor. Sensor selection, placement, and the odor field and sensor response model for simulation.
+- i. Omnidirectional microphone array. ST BlueCoin (STEVAL-BCNKT01V1) with four digital MEMS microphones; it reports the direction of a human voice as one of four quadrants. See [electronics list](vendor/components/electronics/lists.md).
 
 ## Phase 2, the loop
 
