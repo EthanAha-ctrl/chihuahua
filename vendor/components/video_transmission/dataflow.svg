@@ -40,12 +40,12 @@ text{font-family:Helvetica,Arial,sans-serif}
 <g class="c-teal"><rect x="56" y="276" width="150" height="56" rx="6" stroke-width="0.5"/><text class="th" x="131" y="294" text-anchor="middle" dominant-baseline="central">Slice timer</text><text class="ts" x="131" y="314" text-anchor="middle" dominant-baseline="central">Start + 3 ms</text></g>
 <line x1="131" y1="332" x2="131" y2="348" class="arr" marker-end="url(#arrow)"/>
 <g class="c-teal"><rect x="56" y="352" width="150" height="56" rx="6" stroke-width="0.5"/><text class="th" x="131" y="370" text-anchor="middle" dominant-baseline="central">ISP back end</text><text class="ts" x="131" y="390" text-anchor="middle" dominant-baseline="central">Demosaic, scale</text></g>
-<g class="c-teal"><rect x="56" y="472" width="150" height="56" rx="6" stroke-width="0.5"/><text class="th" x="131" y="490" text-anchor="middle" dominant-baseline="central">V3D GPU</text><text class="ts" x="131" y="510" text-anchor="middle" dominant-baseline="central">DCT, quantization</text></g>
-<g class="c-teal"><rect x="56" y="592" width="150" height="56" rx="6" stroke-width="0.5"/><text class="th" x="131" y="610" text-anchor="middle" dominant-baseline="central">CPU</text><text class="ts" x="131" y="630" text-anchor="middle" dominant-baseline="central">Huffman, rate control</text></g>
+<g class="c-teal"><rect x="56" y="472" width="150" height="56" rx="6" stroke-width="0.5"/><text class="th" x="131" y="490" text-anchor="middle" dominant-baseline="central">V3D GPU</text><text class="ts" x="131" y="510" text-anchor="middle" dominant-baseline="central">DCT, quant, Huffman</text></g>
+<g class="c-teal"><rect x="56" y="592" width="150" height="56" rx="6" stroke-width="0.5"/><text class="th" x="131" y="610" text-anchor="middle" dominant-baseline="central">CPU</text><text class="ts" x="131" y="630" text-anchor="middle" dominant-baseline="central">Rate control, UDP</text></g>
 <g class="c-purple"><rect x="56" y="712" width="150" height="56" rx="6" stroke-width="0.5"/><text class="th" x="131" y="730" text-anchor="middle" dominant-baseline="central">Onboard Wi-Fi</text><text class="ts" x="131" y="750" text-anchor="middle" dominant-baseline="central">UDP over 2.4 GHz</text></g>
 <g class="c-blue"><rect x="295" y="236" width="120" height="136" rx="6" stroke-width="0.5"/><text class="th" x="355" y="304" text-anchor="middle" dominant-baseline="central">Bayer lines</text></g>
 <g class="c-blue"><rect x="295" y="388" width="120" height="104" rx="6" stroke-width="0.5"/><text class="th" x="355" y="440" text-anchor="middle" dominant-baseline="central">YUV420 strips</text></g>
-<g class="c-blue"><rect x="295" y="508" width="120" height="104" rx="6" stroke-width="0.5"/><text class="th" x="355" y="560" text-anchor="middle" dominant-baseline="central">Coefficients</text></g>
+<g class="c-blue"><rect x="295" y="508" width="120" height="104" rx="6" stroke-width="0.5"/><text class="th" x="355" y="560" text-anchor="middle" dominant-baseline="central">Bitstream</text></g>
 <g class="c-blue"><rect x="295" y="628" width="120" height="104" rx="6" stroke-width="0.5"/><text class="th" x="355" y="680" text-anchor="middle" dominant-baseline="central">UDP packets</text></g>
 <g class="c-blue"><rect x="295" y="796" width="120" height="104" rx="6" stroke-width="0.5"/><text class="th" x="355" y="839" text-anchor="middle" dominant-baseline="central">Image</text><text class="th" x="355" y="857" text-anchor="middle" dominant-baseline="central">embeddings</text></g>
 <g class="c-blue"><rect x="295" y="916" width="120" height="104" rx="6" stroke-width="0.5"/><text class="th" x="355" y="959" text-anchor="middle" dominant-baseline="central">z_latent</text><text class="ts" x="355" y="977" text-anchor="middle" dominant-baseline="central">One token</text></g>
@@ -58,9 +58,9 @@ text{font-family:Helvetica,Arial,sans-serif}
 <line x1="295" y1="484" x2="210" y2="484" class="arr" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
 <text class="ts" x="250" y="456" text-anchor="middle" dominant-baseline="central">1520x1520</text><text class="ts" x="250" y="470" text-anchor="middle" dominant-baseline="central">@60fps</text>
 <line x1="206" y1="516" x2="291" y2="516" class="arr" marker-end="url(#arrow)"/>
-<text class="ts" x="250" y="530" text-anchor="middle" dominant-baseline="central">3.3 Gbit/s</text>
+<text class="ts" x="250" y="530" text-anchor="middle" dominant-baseline="central">256 kbps</text>
 <line x1="295" y1="604" x2="210" y2="604" class="arr" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
-<text class="ts" x="250" y="590" text-anchor="middle" dominant-baseline="central">3.3 Gbit/s</text>
+<text class="ts" x="250" y="590" text-anchor="middle" dominant-baseline="central">256 kbps</text>
 <line x1="206" y1="636" x2="291" y2="636" class="arr" marker-end="url(#arrow)"/>
 <text class="ts" x="250" y="650" text-anchor="middle" dominant-baseline="central">256 kbps</text>
 <line x1="295" y1="724" x2="210" y2="724" class="arr" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
