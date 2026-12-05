@@ -27,6 +27,17 @@ Get parts ready:
 - g. Tactile sensor. Sensor selection, placement, and its contact model in MuJoCo.
 - h. E-nose sensor. Sensor selection, placement, and the odor field and sensor response model for simulation.
 - i. Omnidirectional microphone array. ST BlueCoin (STEVAL-BCNKT01V1) with four digital MEMS microphones; it reports the direction of a human voice as one of four quadrants. See [electronics list](vendor/components/electronics/lists.md).
+- j. CAN board bringup. mjbots pi3hat r4.5 on Raspberry Pi 5. The pi3hat host library supports the Pi 3 and 4 only; port its hardware layer to the Pi 5, whose GPIO and SPI are served by the RP1, then verify the SPI timing with a logic analyzer and measure the CAN cycle time and jitter. See [AI board list](vendor/components/ai_board/lists.md).
+- k. Stereo camera bringup. Two Kurokesu 477C-CSI-M12 (IMX477) on the two CSI ports of the Raspberry Pi 5. Bring up both with the `imx477` overlay, synchronise them over XVS, check the lane count of each port and the frame rate both can hold together, and calibrate the stereo pair. See [camera selection](vendor/components/electronics/camera_selection.md).
+
+Hardware on order, as of 2026-12-03. Selection and open items are in the [AI board list](vendor/components/ai_board/lists.md):
+
+| 部件 | 数量 | 状态 |
+| --- | --- | --- |
+| Raspberry Pi 5 裸板 | 1 | 已下单 |
+| Hailo-8 M.2 模组 HM218B1C2LAE | 2 | 已下单 |
+| Seeed 双 M.2 板 | 1 | 已下单 |
+| mjbots pi3hat r4.5 | 1 | 已下单 |
 
 ## Phase 2, the loop
 

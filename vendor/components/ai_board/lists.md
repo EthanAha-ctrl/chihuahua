@@ -15,7 +15,7 @@
 | mjbots quad A1 / pi3hat 生态 | quad 提供机器人软硬件设计；pi3hat r4.5 提供 Pi 3 / 4 接口、5 路独立 CAN-FD 与 IMU       | 重点参考多总线调度、控制固件和硬件设计；quad 声明大部分文件 Apache-2.0，复用时按文件核对。关节协议需与本项目执行器匹配                                                            | [quad 源码与设计](https://github.com/mjbots/quad) · [pi3hat r4.5 文档](https://github.com/mjbots/pi3hat/blob/master/docs/reference.md)                                                                                                                                       |
 
 
-主机方案由 Dragon Q8B 改为 Raspberry Pi 5＋两颗 Hailo-8，选型依据见 [推理引擎选型](inference_engine_selection.md)。Hailo-8 承担视觉感知，模型以 FastViT 为主；VLM 不在该选型的覆盖范围内。运动策略仍在主机 CPU 上运行。下列两条路径并行保留，由实物测试决定取舍。
+主机方案由 Dragon Q8B 改为 Raspberry Pi 5＋两颗 Hailo-8，选型依据见 [推理引擎选型](inference_engine_selection.md)。Hailo-8 承担视觉感知，模型以 FastViT 为主；VLM 不在该选型的覆盖范围内。运动策略仍在主机 CPU 上运行。当前路径为方案 C，由实物测试验证；方案 D 自 2026-12-03 起搁置，下文保留它的记录。
 
 约束来源：
 
@@ -28,11 +28,13 @@
 | 方案 | 主机 | CAN 链路（14 个 AKE40-6） | 舵机链路（7 个 STS3215） | Hailo-8 接入 | pi3hat 主机软件 | 主要代价 |
 |---|---|---|---|---|---|---|
 | C | Pi 5 | pi3hat r4.5，四路高速 | 另配串口适配板 | 两颗 M.2 模组＋Seeed 底置双 M.2 板 | 重写约 470 行硬件层（`Rpi3Gpio`、`PrimarySpi`、`AuxSpi`） | 移植后的时序需自行验证；无公开先例 |
-| D | Pi 5 | SocketCAN：两块 MCP2518FD HAT 共四路，或 USB CAN-FD | 另配串口适配板 | 两颗 M.2 模组＋Seeed 底置双 M.2 板 | 不使用 pi3hat | 需另配 IMU；关节协议在主机侧实现 |
+| D（搁置） | Pi 5 | SocketCAN：两块 MCP2518FD HAT 共四路，或 USB CAN-FD | 另配串口适配板 | 两颗 M.2 模组＋Seeed 底置双 M.2 板 | 不使用 pi3hat | 需另配 IMU；关节协议在主机侧实现 |
 
 方案 C 的移植依据：pi3hat 协议要求最高 10 MHz、片选前后至少 3 µs 保持，片选由软件控制 GPIO 完成（[接口文档](https://github.com/mjbots/pi3hat/blob/master/docs/reference.md)）；Pi 5 上可经内核 `spidev` 或直接映射 RP1 寄存器实现，后者已有人跑通（[rpi5-rp1-spi](https://github.com/praktronics/rpi5-rp1-spi)）。移植后的通信周期与抖动没有数据。
 
 方案 D 的总线估算：14 个关节按 4＋4＋3＋3 分到四路，1 Mbps、8 字节帧下每路一轮收发约 1 ms。`mcp251xfd` 与 `gs_usb` 均为主线内核驱动；[Waveshare 2-CH CAN FD HAT](https://waveshare.com/wiki/2-CH_CAN_FD_HAT) 的两路挂在 SPI0 CS0／CS1，中断为 GPIO 25／24，该 HAT 在 Pi 5 上的专门说明没有查到。
+
+方案 D 搁置的原因：两块 2-CH CAN FD HAT 不能直接叠插。板上是普通母座，顶面没有引出针；厂家所说的叠装要求两块都保持 A 模式（两路 CAN 各用一条 SPI），挪动背面 `CAN_x PIN SELECTION` 区域的 0R 电阻以更换第二块的片选与中断脚，并把其中一块的母座换成长针的叠插排针。具体挪哪几个电阻、改到哪组引脚没有查到：[厂家 wiki](https://www.waveshare.com/wiki/2-CH_CAN_FD_HAT) 被人机验证拦截，以上取自搜索对该页的摘录。日后若重启这条路径，不需焊接的做法有两种：下层换成可叠插的 [2-CH CAN HAT+](https://www.waveshare.com/2-ch-can-hat-plus.htm)（MCP2515，仅 Classical CAN，厂家称可与 2-CH CAN FD HAT 直接叠，只改 `config.txt`），或一块 2-CH CAN FD HAT 加 USB CAN 适配器；另据 [canable.io](https://canable.io/)，CANable 2.0 的 candlelight（`gs_usb`）固件不支持 FD 帧。
 
 叠装：Seeed 双 M.2 板装在 Pi 5 底面，40 针排针留给 pi3hat 或 CAN HAT，同一套硬件可用于 C、D。该板尺寸 87 × 55 × 10 mm，不兼容官方外壳；它经顶针从 Pi 底部取 5 V，与顶置 HAT 同时使用的实测没有查到。
 
@@ -67,7 +69,7 @@ Hailo-8 及其 M.2 模组（[芯片数据手册 Rev 1.9.2](https://hailo.ai/hail
 | 方案 | 硬件 | 首先验证 |
 |---|---|---|
 | C | Pi 5、两颗 Hailo-8 M.2 模组＋Seeed 双 M.2 板、pi3hat r4.5、逻辑分析仪 | 移植后的 SPI 时序与通信周期；`hailortcli scan` 能否识别两颗；双芯同跑时有无 PCIe 错误；底置板与 pi3hat 同时工作时的供电 |
-| D | Pi 5、两颗 Hailo-8 M.2 模组＋Seeed 双 M.2 板、两块 2-CH CAN FD HAT 或 USB CAN-FD 适配器、IMU 模块 | 四路 SocketCAN 的周期与抖动；`hailortcli scan` 能否识别两颗；双芯同跑时有无 PCIe 错误；底置板与 CAN HAT 同时工作时的供电 |
+| D（搁置） | Pi 5、两颗 Hailo-8 M.2 模组＋Seeed 双 M.2 板、两块 2-CH CAN FD HAT 或 USB CAN-FD 适配器、IMU 模块 | 四路 SocketCAN 的周期与抖动；`hailortcli scan` 能否识别两颗；双芯同跑时有无 PCIe 错误；底置板与 CAN HAT 同时工作时的供电 |
 
 ---
 

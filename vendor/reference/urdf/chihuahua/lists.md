@@ -161,6 +161,10 @@
 | build.electronics.camera_right.placement_m.x | 0.0345 | number |
 | build.electronics.camera_right.placement_m.y | -0.03 | number |
 | build.electronics.camera_right.placement_m.z | 0.088 | number |
+| build.electronics.microphone_array.mount_frame | head | string |
+| build.electronics.microphone_array.placement_m.x | 0.0 | number |
+| build.electronics.microphone_array.placement_m.y | 0.0 | number |
+| build.electronics.microphone_array.placement_m.z | 0.119 | number |
 | build.electronics.power_distribution.mount_frame | rear | string |
 | build.electronics.power_distribution.placement_m.x | -0.125 | number |
 | build.electronics.power_distribution.placement_m.y | 0.0 | number |
