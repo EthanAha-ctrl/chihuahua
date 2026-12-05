@@ -183,3 +183,9 @@ Chips and modules connected to the Broadcom BCM2712 of the Raspberry Pi 5 under 
 | RP1 | 以太网 MAC | BCM54213 千兆 PHY | Raspberry Pi 官方 |
 | RP1 | USB 或 UART，未定 | 串口适配板（未选定），其下 7 个 STS3215 走半双工 TTL 总线 | ai_board list |
 | Pi 5 | 载板与链路未定 | BlueCoin 核心板：STM32F446 加四颗 MP34DT06J 麦克风 | electronics list |
+
+## Appendix: video dataflow
+
+Dataflow of the low latency video path and the inference branch on the Raspberry Pi 5, colour coded by chip. Solid arrows write to DRAM; dashed arrows read from DRAM. The rates on the arrows are placeholders. Sources: [video transmission list](vendor/components/video_transmission/lists.md).
+
+![video dataflow](vendor/components/video_transmission/dataflow.svg)
