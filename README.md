@@ -29,6 +29,7 @@ Get parts ready:
 - i. Omnidirectional microphone array. ST BlueCoin (STEVAL-BCNKT01V1) with four digital MEMS microphones; it reports the direction of a human voice as one of four quadrants. See [electronics list](vendor/components/electronics/lists.md).
 - j. CAN board bringup. mjbots pi3hat r4.5 on Raspberry Pi 5. The pi3hat host library supports the Pi 3 and 4 only; port its hardware layer to the Pi 5, whose GPIO and SPI are served by the RP1, then verify the SPI timing with a logic analyzer and measure the CAN cycle time and jitter. See [AI board list](vendor/components/ai_board/lists.md).
 - k. Stereo camera bringup. Two Kurokesu 477C-CSI-M12 (IMX477) on the two CSI ports of the Raspberry Pi 5. Bring up both with the `imx477` overlay, synchronise them over XVS, check the lane count of each port and the frame rate both can hold together, and calibrate the stereo pair. See [camera selection](vendor/components/electronics/camera_selection.md).
+- l. TPU training. Study training on Google TPUs (Tensor Processing Units): whether the training workloads of this project can run on them, and at what cost and speed compared with GPUs.
 
 Hardware on order, as of 2026-12-03. Selection and open items are in the [AI board list](vendor/components/ai_board/lists.md):
 
@@ -161,3 +162,22 @@ d^{(k)} &= \arg\min_{d\in\mathcal{D}}\ F^{(k)}(d) \quad \text{s.t.}\quad c(d)\ge
 ## phase 4, sim to real, online RL, model plasticity
 
 这个phase, model 是要deploy 到cnc真机. 我们需要通过 model plasticity 来 absorb sim2real gap, 通过online RL 做 back propagation. 但reward signal 是蛮难的, 是know-now 😉
+
+## Appendix: chip connections
+
+Chips and modules connected to the Broadcom BCM2712 of the Raspberry Pi 5 under plan C. Solid lines are settled connections; dashed lines are links or parts not yet selected. Sources: [AI board list](vendor/components/ai_board/lists.md), [electronics list](vendor/components/electronics/lists.md), [camera selection](vendor/components/electronics/camera_selection.md).
+
+![chip connections](vendor/components/electronics/chip_connections.svg)
+
+| 从哪里出 | 接口 | 连到 | 来源 |
+| --- | --- | --- | --- |
+| BCM2712 | PCIe ×1（FFC 软排线） | ASMedia ASM2806 交换芯片（Seeed 双 M.2 板），其下两颗 Hailo-8 | ai_board list |
+| BCM2712 | PCIe 2.0 ×4 | RP1（Pi 5 的 I/O 控制器） | Raspberry Pi 官方 |
+| BCM2712 | SDIO | Infineon CYW43455（Wi-Fi + 蓝牙） | Raspberry Pi 官方 |
+| BCM2712 | 内存总线、SD、供电轨 | LPDDR4X、microSD、Renesas DA9091 电源管理 | Raspberry Pi 官方 |
+| RP1 | MIPI CSI-2，两个 CAM 口 | 两颗 Sony IMX477（Kurokesu 477C-CSI-M12），两者之间有 XVS 同步线 | camera selection |
+| RP1 | 40 针排针上的 SPI | pi3hat r4.5 的三颗 STM32G4：两颗各带两路 CAN-FD，第三颗带板载 IMU 和低速 CAN | ai_board list，mjbots 资料 |
+| pi3hat | 四路高速 CAN-FD | 14 块 AK48-2405-2D-A2 驱动板，各驱动一个 AKE40-6 | ai_board list |
+| RP1 | 以太网 MAC | BCM54213 千兆 PHY | Raspberry Pi 官方 |
+| RP1 | USB 或 UART，未定 | 串口适配板（未选定），其下 7 个 STS3215 走半双工 TTL 总线 | ai_board list |
+| Pi 5 | 载板与链路未定 | BlueCoin 核心板：STM32F446 加四颗 MP34DT06J 麦克风 | electronics list |

@@ -1,0 +1,261 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 1120" width="1680" height="1120" font-family="-apple-system, 'Helvetica Neue', 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif">
+  <title>chihuahua 电子件芯片连接图，以 Broadcom BCM2712 为中心</title>
+  <style>
+    .bg { fill: #ffffff; }
+    .t { fill: #1f2933; }
+    .title { font-size: 24px; font-weight: 700; }
+    .sub { font-size: 13px; fill: #52606d; }
+    .name { font-size: 15px; font-weight: 700; }
+    .big { font-size: 20px; font-weight: 700; }
+    .d { font-size: 11.5px; fill: #3e4c59; }
+    .lbl { font-size: 12px; fill: #1f2933; }
+    .grp { font-size: 13px; font-weight: 700; fill: #3e4c59; }
+    .soc { fill: #1c4f82; stroke: #123456; stroke-width: 2; }
+    .soc-t { fill: #ffffff; }
+    .onb { fill: #eef1f4; stroke: #7b8794; stroke-width: 1.5; }
+    .ext { fill: #e3eefb; stroke: #2b6cb0; stroke-width: 1.5; }
+    .tbd { fill: #fff7ed; stroke: #c2410c; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .pwr { fill: #fdf3d7; stroke: #b7791f; stroke-width: 1.5; }
+    .board { fill: none; stroke: #7b8794; stroke-width: 1.5; stroke-dasharray: 3 4; }
+    .w { fill: none; stroke: #1f2933; stroke-width: 2; }
+    .wd { fill: none; stroke: #c2410c; stroke-width: 2; stroke-dasharray: 7 5; }
+    .halo { paint-order: stroke; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; }
+  </style>
+
+  <rect class="bg" width="1680" height="1120"/>
+
+  <text class="t title" x="30" y="44">chihuahua 电子件的芯片连接（方案 C）</text>
+  <text class="sub" x="30" y="68">以 Raspberry Pi 5 的 Broadcom BCM2712 为中心。依据：ai_board list、electronics list、camera selection 与机体描述，2026-12-05。</text>
+
+  <!-- legend -->
+  <g>
+    <text class="grp" x="30" y="120">图例</text>
+    <rect class="soc" x="30" y="134" width="34" height="20" rx="3"/>
+    <text class="lbl" x="74" y="149">主处理器</text>
+    <rect class="onb" x="30" y="164" width="34" height="20" rx="3"/>
+    <text class="lbl" x="74" y="179">Pi 5 板上自带的芯片</text>
+    <rect class="ext" x="30" y="194" width="34" height="20" rx="3"/>
+    <text class="lbl" x="74" y="209">本项目外接的芯片或模组（已选定）</text>
+    <rect class="tbd" x="30" y="224" width="34" height="20" rx="3"/>
+    <text class="lbl" x="74" y="239">需要但尚未选定的部件</text>
+    <rect class="pwr" x="30" y="254" width="34" height="20" rx="3"/>
+    <text class="lbl" x="74" y="269">电池</text>
+    <path class="w" d="M30 296 H64"/>
+    <text class="lbl" x="74" y="300">已确定的连接</text>
+    <path class="wd" d="M30 322 H64"/>
+    <text class="lbl" x="74" y="326">链路或型号未定的连接</text>
+  </g>
+
+  <!-- ============ wires (drawn first, boxes on top) ============ -->
+  <!-- BCM2712 to on-board chips -->
+  <path class="w" d="M630 420 V480"/>
+  <path class="w" d="M810 420 V480"/>
+  <path class="w" d="M640 620 V700"/>
+  <path class="w" d="M815 620 V700"/>
+  <path class="w" d="M840 550 H940"/>
+  <path class="w" d="M995 630 V700"/>
+  <!-- PCIe to Seeed board -->
+  <path class="w" d="M600 550 H380"/>
+  <path class="w" d="M230 530 H205 V470 H180"/>
+  <path class="w" d="M230 570 H205 V630 H180"/>
+  <!-- cameras -->
+  <path class="w" d="M1000 470 V230"/>
+  <path class="w" d="M1080 470 V285 H1180 V230"/>
+  <path class="w" d="M1060 190 H1100"/>
+  <!-- pi3hat -->
+  <path class="w" d="M1120 550 H1275"/>
+  <path class="w" d="M1275 410 V590"/>
+  <path class="w" d="M1275 410 H1290"/>
+  <path class="w" d="M1275 500 H1290"/>
+  <path class="w" d="M1275 590 H1290"/>
+  <path class="w" d="M1470 590 H1500"/>
+  <path class="w" d="M1470 410 H1630 V770"/>
+  <path class="w" d="M1470 500 H1614 V770"/>
+  <path class="w" d="M1460 840 V890"/>
+  <!-- servo chain -->
+  <path class="wd" d="M1095 630 V890"/>
+  <path class="w" d="M1095 960 V1010"/>
+  <!-- microphone array -->
+  <path class="wd" d="M700 800 V880"/>
+  <path class="w" d="M720 960 H750"/>
+
+  <!-- ============ Raspberry Pi 5 board ============ -->
+  <rect class="board" x="520" y="330" width="640" height="470" rx="10"/>
+  <text class="grp halo" x="536" y="335">Raspberry Pi 5（板上芯片）</text>
+
+  <rect class="soc" x="600" y="480" width="240" height="140" rx="8"/>
+  <text class="soc-t big" x="720" y="534" text-anchor="middle">Broadcom BCM2712</text>
+  <text class="soc-t" x="720" y="560" text-anchor="middle" font-size="13">4 核 Cortex-A76，2.4 GHz</text>
+  <text class="soc-t" x="720" y="582" text-anchor="middle" font-size="12">运动策略在这里运行</text>
+
+  <rect class="onb" x="940" y="470" width="180" height="160" rx="8"/>
+  <text class="t big" x="1030" y="502" text-anchor="middle">RP1</text>
+  <text class="d" x="1030" y="524" text-anchor="middle">I/O 控制器（南桥）</text>
+  <text class="d" x="1030" y="544" text-anchor="middle">CSI/DSI ×2 · 以太网 MAC</text>
+  <text class="d" x="1030" y="562" text-anchor="middle">USB 3.0 ×2 · USB 2.0 ×2</text>
+  <text class="d" x="1030" y="580" text-anchor="middle">40 针排针：SPI / I²C /</text>
+  <text class="d" x="1030" y="596" text-anchor="middle">UART / I²S / PWM / GPIO</text>
+
+  <rect class="onb" x="560" y="360" width="140" height="60" rx="6"/>
+  <text class="t name" x="630" y="386" text-anchor="middle">LPDDR4X</text>
+  <text class="d" x="630" y="404" text-anchor="middle">SDRAM</text>
+
+  <rect class="onb" x="730" y="360" width="160" height="60" rx="6"/>
+  <text class="t name" x="810" y="386" text-anchor="middle">Infineon CYW43455</text>
+  <text class="d" x="810" y="404" text-anchor="middle">Wi-Fi + 蓝牙</text>
+
+  <rect class="onb" x="560" y="700" width="160" height="70" rx="6"/>
+  <text class="t name" x="640" y="728" text-anchor="middle">Renesas DA9091</text>
+  <text class="d" x="640" y="746" text-anchor="middle">电源管理（PMIC）</text>
+  <text class="d" x="640" y="761" text-anchor="middle">USB-C 5 V 输入</text>
+
+  <rect class="onb" x="750" y="700" width="130" height="70" rx="6"/>
+  <text class="t name" x="815" y="730" text-anchor="middle">microSD</text>
+  <text class="d" x="815" y="750" text-anchor="middle">系统盘</text>
+
+  <rect class="onb" x="930" y="700" width="130" height="70" rx="6"/>
+  <text class="t name" x="995" y="728" text-anchor="middle">BCM54213</text>
+  <text class="d" x="995" y="746" text-anchor="middle">千兆以太网 PHY</text>
+  <text class="d" x="995" y="761" text-anchor="middle">调试与开发用</text>
+
+  <text class="lbl halo" x="638" y="455">内存总线</text>
+  <text class="lbl halo" x="818" y="455">SDIO</text>
+  <text class="lbl halo" x="648" y="668">供电轨</text>
+  <text class="lbl halo" x="823" y="668">SD</text>
+  <text class="lbl halo" x="890" y="540" text-anchor="middle">PCIe 2.0</text>
+  <text class="lbl halo" x="890" y="570" text-anchor="middle">×4</text>
+  <text class="lbl halo" x="1003" y="672">RGMII</text>
+
+  <!-- ============ Seeed dual M.2 board ============ -->
+  <rect class="board" x="30" y="380" width="370" height="350" rx="10"/>
+  <text class="grp halo" x="46" y="385">Seeed PCIe 3.0 Switch to dual M.2 HAT（底置）</text>
+
+  <rect class="ext" x="230" y="500" width="150" height="100" rx="6"/>
+  <text class="t name" x="305" y="540" text-anchor="middle">ASMedia ASM2806</text>
+  <text class="d" x="305" y="560" text-anchor="middle">PCIe 交换芯片</text>
+  <text class="d" x="305" y="576" text-anchor="middle">一路上行，两路下行</text>
+
+  <rect class="ext" x="50" y="430" width="130" height="80" rx="6"/>
+  <text class="t name" x="115" y="462" text-anchor="middle">Hailo-8 ①</text>
+  <text class="d" x="115" y="480" text-anchor="middle">HM218B1C2LAE</text>
+  <text class="d" x="115" y="496" text-anchor="middle">M.2 Key B+M，2280</text>
+
+  <rect class="ext" x="50" y="590" width="130" height="80" rx="6"/>
+  <text class="t name" x="115" y="622" text-anchor="middle">Hailo-8 ②</text>
+  <text class="d" x="115" y="640" text-anchor="middle">HM218B1C2LAE</text>
+  <text class="d" x="115" y="656" text-anchor="middle">M.2 Key B+M，2280</text>
+
+  <text class="d" x="50" y="698">视觉感知（FastViT）。两颗合计最高约 9.4 W，</text>
+  <text class="d" x="50" y="714">经顶针从 Pi 底部取 5 V。</text>
+
+  <text class="lbl halo" x="460" y="538" text-anchor="middle">PCIe ×1</text>
+  <text class="lbl halo" x="460" y="572" text-anchor="middle">FFC 软排线</text>
+
+  <!-- ============ cameras ============ -->
+  <rect class="ext" x="900" y="150" width="160" height="80" rx="6"/>
+  <text class="t name" x="980" y="180" text-anchor="middle">Sony IMX477（左）</text>
+  <text class="d" x="980" y="198" text-anchor="middle">Kurokesu 477C-CSI-M12</text>
+  <text class="d" x="980" y="214" text-anchor="middle">22 针 CSI</text>
+
+  <rect class="ext" x="1100" y="150" width="160" height="80" rx="6"/>
+  <text class="t name" x="1180" y="180" text-anchor="middle">Sony IMX477（右）</text>
+  <text class="d" x="1180" y="198" text-anchor="middle">Kurokesu 477C-CSI-M12</text>
+  <text class="d" x="1180" y="214" text-anchor="middle">22 针 CSI</text>
+
+  <text class="lbl" x="1080" y="138" text-anchor="middle">XVS 同步（5 针 AUX 口）</text>
+  <path d="M1080 144 V186" stroke="#7b8794" stroke-width="1" fill="none"/>
+  <text class="lbl halo" x="992" y="300" text-anchor="end">MIPI CSI-2</text>
+  <text class="lbl halo" x="992" y="316" text-anchor="end">CAM 口之一</text>
+  <text class="lbl halo" x="1190" y="268">MIPI CSI-2，另一个 CAM 口</text>
+  <text class="d" x="1280" y="180">两个 CAM 口各自的 lane 数</text>
+  <text class="d" x="1280" y="196">没有在官方文档中核对到。</text>
+
+  <!-- ============ pi3hat ============ -->
+  <rect class="board" x="1262" y="330" width="396" height="320" rx="10"/>
+  <text class="grp halo" x="1278" y="335">mjbots pi3hat r4.5（插在 40 针排针上）</text>
+
+  <rect class="ext" x="1290" y="375" width="180" height="70" rx="6"/>
+  <text class="t name" x="1380" y="404" text-anchor="middle">STM32G4 ①</text>
+  <text class="d" x="1380" y="424" text-anchor="middle">CAN-FD ×2，5 Mbps</text>
+
+  <rect class="ext" x="1290" y="465" width="180" height="70" rx="6"/>
+  <text class="t name" x="1380" y="494" text-anchor="middle">STM32G4 ②</text>
+  <text class="d" x="1380" y="514" text-anchor="middle">CAN-FD ×2，5 Mbps</text>
+
+  <rect class="ext" x="1290" y="555" width="180" height="70" rx="6"/>
+  <text class="t name" x="1380" y="582" text-anchor="middle">STM32G4（辅）</text>
+  <text class="d" x="1380" y="600" text-anchor="middle">第 5 路低速 CAN，125 kbps</text>
+  <text class="d" x="1380" y="615" text-anchor="middle">保留不用</text>
+
+  <rect class="ext" x="1500" y="562" width="96" height="56" rx="6"/>
+  <text class="t name" x="1548" y="586" text-anchor="middle">IMU</text>
+  <text class="d" x="1548" y="604" text-anchor="middle">板载，1 kHz</text>
+
+  <text class="lbl halo" x="1212" y="538" text-anchor="middle">SPI</text>
+  <text class="lbl halo" x="1212" y="572" text-anchor="middle">须移植到 RP1</text>
+  <text class="lbl halo" x="1485" y="580" text-anchor="middle">SPI</text>
+
+  <!-- drivers and motors -->
+  <rect class="ext" x="1290" y="770" width="368" height="70" rx="6"/>
+  <text class="t name" x="1474" y="798" text-anchor="middle">CubeMars AK48-2405-2D-A2 驱动板 ×14</text>
+  <text class="d" x="1474" y="818" text-anchor="middle">CAN 协议与速率尚未记录</text>
+
+  <rect class="ext" x="1290" y="890" width="368" height="60" rx="6"/>
+  <text class="t name" x="1474" y="916" text-anchor="middle">CubeMars AKE40-6 ×14</text>
+  <text class="d" x="1474" y="934" text-anchor="middle">腰、大腿、膝、趾，24 V</text>
+
+  <text class="lbl halo" x="1600" y="712" text-anchor="end">四路高速 CAN-FD</text>
+  <text class="lbl halo" x="1600" y="730" text-anchor="end">14 个关节分挂在四路上</text>
+  <text class="lbl halo" x="1470" y="870">三相</text>
+
+  <!-- ============ servo chain ============ -->
+  <rect class="tbd" x="1000" y="890" width="190" height="70" rx="6"/>
+  <text class="t name" x="1095" y="920" text-anchor="middle">串口适配板</text>
+  <text class="d" x="1095" y="940" text-anchor="middle">未选定</text>
+
+  <rect class="ext" x="1000" y="1010" width="190" height="70" rx="6"/>
+  <text class="t name" x="1095" y="1038" text-anchor="middle">Feetech STS3215 ×7</text>
+  <text class="d" x="1095" y="1056" text-anchor="middle">髋外展、颈、头爪，12 V</text>
+  <text class="d" x="1095" y="1071" text-anchor="middle">舵机内含控制芯片</text>
+
+  <text class="lbl halo" x="1105" y="842">USB 或 UART，未定</text>
+  <text class="lbl halo" x="1105" y="990">半双工 TTL 串行总线</text>
+
+  <!-- ============ microphone array ============ -->
+  <rect class="board" x="540" y="880" width="380" height="200" rx="10"/>
+  <text class="grp halo" x="556" y="885">ST BlueCoin 核心板 STEVAL-BCNCS01V1</text>
+
+  <rect class="ext" x="570" y="925" width="150" height="70" rx="6"/>
+  <text class="t name" x="645" y="954" text-anchor="middle">STM32F446</text>
+  <text class="d" x="645" y="974" text-anchor="middle">声源方向估计</text>
+
+  <rect class="ext" x="750" y="925" width="150" height="70" rx="6"/>
+  <text class="t name" x="825" y="954" text-anchor="middle">MP34DT06J ×4</text>
+  <text class="d" x="825" y="974" text-anchor="middle">数字 MEMS 麦克风</text>
+
+  <text class="lbl" x="735" y="1016" text-anchor="middle">PDM，2.048 MHz</text>
+  <text class="d" x="570" y="1044">板上另有 LSM6DSM、LSM303AGR、LPS22HB，本机不用。</text>
+  <text class="d" x="570" y="1062">输出：人声所在的四个象限之一。</text>
+  <text class="lbl halo" x="710" y="845">到 Pi 5 的载板与链路未定</text>
+
+  <!-- ============ power ============ -->
+  <rect class="board" x="30" y="800" width="460" height="280" rx="10"/>
+  <text class="grp halo" x="46" y="805">电源（机体描述的 feeds 字段）</text>
+
+  <rect class="pwr" x="50" y="840" width="190" height="70" rx="6"/>
+  <text class="t name" x="145" y="868" text-anchor="middle">胸部电池</text>
+  <text class="d" x="145" y="886" text-anchor="middle">INIU P50-E1，USB-C PD</text>
+  <text class="d" x="145" y="901" text-anchor="middle">最高 15 V / 3 A</text>
+  <text class="lbl" x="254" y="870">→ 电子件（Pi 5 叠层、相机、</text>
+  <text class="lbl" x="254" y="888">　 麦克风）</text>
+  <text class="lbl" x="254" y="906">→ 12 V 执行器（STS3215）</text>
+
+  <rect class="pwr" x="50" y="940" width="190" height="70" rx="6"/>
+  <text class="t name" x="145" y="968" text-anchor="middle">腹部电池</text>
+  <text class="d" x="145" y="986" text-anchor="middle">INIU P50-E1，USB-C PD</text>
+  <text class="d" x="145" y="1001" text-anchor="middle">最高 15 V / 3 A</text>
+  <text class="lbl" x="254" y="980">→ 24 V 执行器（AKE40-6）</text>
+
+  <text class="d" x="50" y="1042">各路之间的升降压模块与配电板的型号尚未选定；</text>
+  <text class="d" x="50" y="1060">pi3hat 另可向 Pi 提供 5 V（至多 2.5 A）。</text>
+</svg>
