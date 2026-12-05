@@ -30,6 +30,8 @@ Get parts ready:
 - j. CAN board bringup. mjbots pi3hat r4.5 on Raspberry Pi 5. The pi3hat host library supports the Pi 3 and 4 only; port its hardware layer to the Pi 5, whose GPIO and SPI are served by the RP1, then verify the SPI timing with a logic analyzer and measure the CAN cycle time and jitter. See [AI board list](vendor/components/ai_board/lists.md).
 - k. Stereo camera bringup. Two Kurokesu 477C-CSI-M12 (IMX477) on the two CSI ports of the Raspberry Pi 5. Bring up both with the `imx477` overlay, synchronise them over XVS, check the lane count of each port and the frame rate both can hold together, and calibrate the stereo pair. See [camera selection](vendor/components/electronics/camera_selection.md).
 - l. TPU training. Study training on Google TPUs (Tensor Processing Units): whether the training workloads of this project can run on them, and at what cost and speed compared with GPUs.
+- m. Ultra low latency video transmission. See [video transmission list](vendor/components/video_transmission/lists.md).
+- n. Blocky encoder in Vulkan compute shaders. Implement an intra-frame blocky encoder as Vulkan compute shaders on the VideoCore VII GPU of the Raspberry Pi 5, which has no hardware video encoder.
 
 Hardware on order, as of 2026-12-03. Selection and open items are in the [AI board list](vendor/components/ai_board/lists.md):
 
