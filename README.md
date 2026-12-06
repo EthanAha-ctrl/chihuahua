@@ -187,3 +187,5 @@ Chips and modules connected to the Qualcomm Snapdragon 8cx Gen 3 (SC8280XP) of t
 ## Appendix: video dataflow
 
 Dataflow of the low latency video path and the inference branch on the Radxa Dragon Q8B, colour coded by chip. The rates on the arrows are placeholders. Diagram: [dataflow.canvas](vendor/components/video_transmission/dataflow.canvas). Sources: [video transmission list](vendor/components/video_transmission/lists.md).
+
+![video dataflow](vendor/components/video_transmission/dataflow.png)
