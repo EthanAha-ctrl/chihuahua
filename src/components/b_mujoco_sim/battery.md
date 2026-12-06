@@ -61,7 +61,7 @@ uv run python -m src.components.b_mujoco_sim.view_mujoco --power
 
 两块合计 45.0 W。整机续航取先耗尽的那一块，即 74 分钟，是 50 分钟目标的 1.5 倍。
 
-电子件的 21.0 W 是控制板 19 W 加两颗相机各 1 W，都写在 electronics list 的 `power_w` 一列。控制板是 Raspberry Pi 5＋两颗 Hailo-8（见 [ai_board list](../../../vendor/components/ai_board/lists.md)），19 W 取 Pi 5 四核持续满载的整板实测 9.7 W 加两颗 Hailo-8 的上限 9.4 W；这是两项相加的估算，整机实测没有找到。电子件占电池端功率的 47%，是跑步时机械功的两倍。
+电子件的 21.0 W 是控制板 19 W 加两颗相机各 1 W，都写在 electronics list 的 `power_w` 一列。控制板是 Radxa Dragon Q8B＋两颗 Hailo-8（见 [ai_board list](../../../vendor/components/ai_board/lists.md)），19 W 是原型估算，其中两颗 Hailo-8 的上限为 9.4 W；Q8B 整板的功耗与整机实测都没有数据。电子件占电池端功率的 47%，是跑步时机械功的两倍。
 
 每块电池的负载不得超过它的持续上限，每个负载组必须恰好由一块电池供电；不满足时 `--power` 直接报错。`chest` 离上限只有 2.2 W，是这套分配里最紧的地方。
 
@@ -77,7 +77,7 @@ uv run python -m src.components.b_mujoco_sim.view_mujoco --power
 | UGREEN Nexode 20000 mAh 100 W | 72 Wh | 100 W | 没有查到 | 420 g（官方），另有评测称 513 g | 139 × 80 × 26.5 mm | 更重更大 |
 | Baseus Blade 20000 mAh 100 W | 72–74 Wh | 100 W | 没有查到 | 约 500 g | 162 × 134 × 17.8 mm | 同上 |
 
-查到的 10000 mAh 机型在两个口同时输出时都会退回 5 V，所以每块只当一路电源用。P50-E1 的 12 V 3 A 档可直接对上舵机的电压；24 V 的 AKE40-6 无论从 15 V 还是 20 V 都要升压，Pi 5 无论如何都要降压，所以没有 20 V 档影响不大。
+查到的 10000 mAh 机型在两个口同时输出时都会退回 5 V，所以每块只当一路电源用。P50-E1 的 12 V 3 A 档可直接对上舵机的电压；24 V 的 AKE40-6 无论从 15 V 还是 20 V 都要升压，所以没有 20 V 档对驱动一侧影响不大。Q8B 的 USB-C 输入标称 20 V，但是它在 15 V 档下能否工作就不知道了。
 
 拆成两块的理由是布局：两块共 320 g，与一块 P62-E1（323 g）相当，但可以一前一后分开放。代价是两块的余量不能互相借用，持续功率也从单口 65 W 降为每块约 27 W。
 
@@ -89,7 +89,7 @@ uv run python -m src.components.b_mujoco_sim.view_mujoco --power
 | --- | --- | --- |
 | `belly` 电池 | 后躯 | 后躯下方，两条后腿之间，即此前 P62-E1 所在处；顶面高度不变 |
 | `chest` 电池 | 前躯 | 前躯下方，两条前腿之间；中心在腰俯仰关节前方 100 mm、髋高以下 75 mm，前端伸出前髋 41 mm |
-| 控制板 | 头部，随两个颈关节转动 | 包络 60 × 87 × 56 mm（Seeed 双 M.2 板＋Pi 5＋CAN 接口板的叠层，板面朝前，厚度为估算）；中心在头部铰点上方 88 mm |
+| 控制板 | 头部，随两个颈关节转动 | 包络 60 × 87 × 56 mm（Q8B＋两颗 Hailo-8＋CAN 接口板的叠层，板面朝前，原型估算；Q8B 板面为 100 × 75 mm，须按实物重填）；中心在头部铰点上方 88 mm |
 | 两颗相机 | 头部 | 贴在控制板包络的前表面，左右各一，间距 60 mm |
 | 配电板 | 后躯 | 后髋之后，位置未变 |
 
@@ -118,8 +118,8 @@ uv run python -m src.components.b_mujoco_sim.view_mujoco --power
 - 缓冲元件的选型与质量，以及在仿真里加上"电源只给平均功率"这条约束之后起跳还剩多少。
 - STS3215 的待机电流。0.03 A 只有 DFRobot 一处来源，Feetech 官方规格书里没有这一项；它若明显更高，`chest` 就会超过持续上限。拿一个舵机上 12 V、保持静止量一下即可确认。
 - P50-E1 的持续功率。27 W 出自 techtest.org 一家的实测；`chest` 的 24.8 W 离它很近。
-- 控制板的实际负载。19 W 是评测实测与数据手册上限相加的估算，跑策略推理与视觉推理时的实际功耗没有测过；CAN 接口板、IMU 与舵机适配板的功耗没有数据，未计入。
-- 控制板的质量与包络。224 g 是分销商页面上各部件质量的相加，其中 Seeed 板的 55 g 是含包装的发货重量；叠层厚度 60 mm 是估算。主机在两条路径中选定哪一条尚待实物验证，选定后须按实测重填，届时安装位置与膝弹簧要再定一次。
+- 控制板的实际负载。19 W 是原型估算，跑策略推理与视觉推理时的实际功耗没有测过；CAN 接口板、IMU 与舵机适配板的功耗没有数据，未计入。
+- 控制板的质量与包络。224 g 与 60 × 87 × 56 mm 都是原型估算；Q8B 板面为 100 × 75 mm，大于这个包络。主机在两条路径中选定哪一条尚待实物验证，选定后须按实测重填，届时安装位置与膝弹簧要再定一次。
 - 头部的结构。控制板与相机在模型里只是质量点和包络，头部的外壳、支架与镜头都没有建模，镜头的质量也未计入。
 - 颈俯仰的执行器。它在起跳时饱和，是否改用更大的舵机或准直驱尚未决定。
 - 升降压模块的两路是否同一效率。12 V 一路可由充电宝的 12 V 档直供，现在与 24 V 一路同按 90% 计。
@@ -138,7 +138,6 @@ uv run python -m src.components.b_mujoco_sim.view_mujoco --power
 - [Baseus PicoGo AC22](https://www.baseus.com/products/picogo-ac22-ultra-mini-power-bank-with-built-in-usb-c-cable-10000mah-45w)，[Notebookcheck 报道](https://www.notebookcheck.net/Baseus-PicoGo-AC22-Ultra-Mini-power-bank-brings-45-W-charging-in-a-compact-design.1173136.0.html)
 - [Anker Nano 10K 45W（A1638）](https://www.anker.com/products/a1638-10k-45w-power-bank)，[techtest.org 实测](https://techtest.org/die-anker-a1638-nano-powerbank-mit-45-w-und-instacord-einzugskabel-im-test/)
 - [Nitecore NB10000 Gen4](https://www.nitecore.com/mobile-product/nb10000gen4)
-- Raspberry Pi 5 功耗实测：[Jeff Geerling 的测试记录](https://github.com/geerlingguy/sbc-reviews/issues/21)（`stress-ng` 9.7 W），[CNX Software](https://www.cnx-software.com/2023/11/05/raspberry-pi-5-review-raspberry-pi-os-bookworm-benchmarks-power-consumption/)（`stress -c 4` 8.8 W）
 - [Hailo-8 M.2 Key B+M 数据手册](https://hailo.ai/hailo-files/hailo-8-m-2-key-b-m-et-datasheet-en/)
 - [UGREEN Nexode 100 W 20000 mAh（Amazon）](https://www.amazon.com/UGREEN-Power-20000mAh-Portable-Charger/dp/B0C3GTMX5M)，[官方规格](https://eu.ugreen.com/products/25188)
 - [Baseus Blade 100 W 20000 mAh](https://www.baseus.com/products/blade-laptop-power-bank-100w-20000mah)

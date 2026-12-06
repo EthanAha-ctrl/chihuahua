@@ -27,19 +27,19 @@ Get parts ready:
 - g. Tactile sensor. Sensor selection, placement, and its contact model in MuJoCo.
 - h. E-nose sensor. Sensor selection, placement, and the odor field and sensor response model for simulation.
 - i. Omnidirectional microphone array. ST BlueCoin (STEVAL-BCNKT01V1) with four digital MEMS microphones; it reports the direction of a human voice as one of four quadrants. See [electronics list](vendor/components/electronics/lists.md).
-- j. CAN board bringup. mjbots pi3hat r4.5 on Raspberry Pi 5. The pi3hat host library supports the Pi 3 and 4 only; port its hardware layer to the Pi 5, whose GPIO and SPI are served by the RP1, then verify the SPI timing with a logic analyzer and measure the CAN cycle time and jitter. See [AI board list](vendor/components/ai_board/lists.md).
-- k. Stereo camera bringup. Two Kurokesu 477C-CSI-M12 (IMX477) on the two CSI ports of the Raspberry Pi 5. Bring up both with the `imx477` overlay, synchronise them over XVS, check the lane count of each port and the frame rate both can hold together, and calibrate the stereo pair. See [camera selection](vendor/components/electronics/camera_selection.md).
+- j. CAN board bringup. mjbots pi3hat r4.5 stacked on the 40-pin header of the Radxa Dragon Q8B, whose two SPI buses sit on the pins the pi3hat uses. The pi3hat host library drives Broadcom registers directly; port its hardware layer to the kernel `spidev` and GPIO character device interfaces, check the logic level and the 5 V pins of the header, then verify the SPI timing with a logic analyzer and measure the CAN cycle time and jitter. See [AI board list](vendor/components/ai_board/lists.md).
+- k. Stereo camera bringup. Two Kurokesu 477C-CSI-M12 (IMX477) on the 50-pin board-to-board connector of the Q8B, which carries one 4-lane CSI-2 port, through a custom merge board. Port the `imx477` sensor driver, write the device tree overlay, synchronise the two sensors over XVS, run the libcamera software ISP, and calibrate the stereo pair. Until the merge board exists, bring up with two off-the-shelf USB 3 Bayer raw cameras. See [camera selection](vendor/components/electronics/camera_selection.md).
 - l. TPU training. Study training on Google TPUs (Tensor Processing Units): whether the training workloads of this project can run on them, and at what cost and speed compared with GPUs.
 - m. Ultra low latency video transmission. See [video transmission list](vendor/components/video_transmission/lists.md).
-- n. Blocky encoder in Vulkan compute shaders. Implement an intra-frame blocky encoder as Vulkan compute shaders on the VideoCore VII GPU of the Raspberry Pi 5, which has no hardware video encoder.
+- n. Hardware HEIC encoding. Encode every frame of the video stream as a HEIC image, that is an intra-only HEVC frame at constant quality, with the hardware video encoder of the Snapdragon 8cx Gen 3 on the Q8B. The mainline Venus driver exposes this as the constant-quality bitrate mode of its HEVC encoder. Whether the kernel of the Q8B provides this path has not been checked.
+- o. Language model profiling on the Hexagon NPU. Run SmolLM2-135M on the Hexagon v68 NPU of a Qualcomm board through QNN, and measure tokens per second, time to first token and memory.
 
-Hardware on order, as of 2026-12-03. Selection and open items are in the [AI board list](vendor/components/ai_board/lists.md):
+Hardware on order, as of 2026-12-06. Selection and open items are in the [AI board list](vendor/components/ai_board/lists.md):
 
 | 部件 | 数量 | 状态 |
 | --- | --- | --- |
-| Raspberry Pi 5 裸板 | 1 | 已下单 |
+| Radxa Dragon Q8B | 1 | 已下单 |
 | Hailo-8 M.2 模组 HM218B1C2LAE | 2 | 已下单 |
-| Seeed 双 M.2 板 | 1 | 已下单 |
 | mjbots pi3hat r4.5 | 1 | 已下单 |
 
 ## Phase 2, the loop
@@ -167,25 +167,23 @@ d^{(k)} &= \arg\min_{d\in\mathcal{D}}\ F^{(k)}(d) \quad \text{s.t.}\quad c(d)\ge
 
 ## Appendix: chip connections
 
-Chips and modules connected to the Broadcom BCM2712 of the Raspberry Pi 5 under plan C. Solid lines are settled connections; dashed lines are links or parts not yet selected. Sources: [AI board list](vendor/components/ai_board/lists.md), [electronics list](vendor/components/electronics/lists.md), [camera selection](vendor/components/electronics/camera_selection.md).
+Chips and modules connected to the Qualcomm Snapdragon 8cx Gen 3 (SC8280XP) of the Radxa Dragon Q8B under plan C. Parts marked 未定 or 未选定 are not yet selected. Sources: [AI board list](vendor/components/ai_board/lists.md), [electronics list](vendor/components/electronics/lists.md), [camera selection](vendor/components/electronics/camera_selection.md).
 
 ![chip connections](vendor/components/electronics/chip_connections.svg)
 
 | 从哪里出 | 接口 | 连到 | 来源 |
 | --- | --- | --- | --- |
-| BCM2712 | PCIe ×1（FFC 软排线） | ASMedia ASM2806 交换芯片（Seeed 双 M.2 板），其下两颗 Hailo-8 | ai_board list |
-| BCM2712 | PCIe 2.0 ×4 | RP1（Pi 5 的 I/O 控制器） | Raspberry Pi 官方 |
-| BCM2712 | SDIO | Infineon CYW43455（Wi-Fi + 蓝牙） | Raspberry Pi 官方 |
-| BCM2712 | 内存总线、SD、供电轨 | LPDDR4X、microSD、Renesas DA9091 电源管理 | Raspberry Pi 官方 |
-| RP1 | MIPI CSI-2，两个 CAM 口 | 两颗 Sony IMX477（Kurokesu 477C-CSI-M12），两者之间有 XVS 同步线 | camera selection |
-| RP1 | 40 针排针上的 SPI | pi3hat r4.5 的三颗 STM32G4：两颗各带两路 CAN-FD，第三颗带板载 IMU 和低速 CAN | ai_board list，mjbots 资料 |
+| SC8280XP | PCIe 3.0 ×4（M.2 M Key 槽） | Hailo-8 | ai_board list |
+| SC8280XP | PCIe 3.0 ×2（M.2 M Key 槽） | Hailo-8 | ai_board list |
+| SC8280XP | PCIe 3.0 | QPS615 交换芯片，其下为 2.5GbE 以太网与 50 针接口上的 PCIe ×2 | Radxa 原理图 |
+| SC8280XP | PCIe 3.0 ×1（M.2 E Key 槽） | Wi-Fi 模组（未选定） | Radxa 官方 |
+| SC8280XP | MIPI CSI-2，4 lane（50 针板对板接口） | 合并板（自研），其下两颗 Sony IMX477（Kurokesu 477C-CSI-M12），两者之间有 XVS 同步线 | camera selection |
+| SC8280XP | 40 针排针上的 SPI4 与 SPI20 | pi3hat r4.5 的三颗 STM32G4：两颗各带两路 CAN-FD，第三颗带板载 IMU 和低速 CAN | ai_board list，mjbots 资料 |
 | pi3hat | 四路高速 CAN-FD | 14 块 AK48-2405-2D-A2 驱动板，各驱动一个 AKE40-6 | ai_board list |
-| RP1 | 以太网 MAC | BCM54213 千兆 PHY | Raspberry Pi 官方 |
-| RP1 | USB 或 UART，未定 | 串口适配板（未选定），其下 7 个 STS3215 走半双工 TTL 总线 | ai_board list |
-| Pi 5 | 载板与链路未定 | BlueCoin 核心板：STM32F446 加四颗 MP34DT06J 麦克风 | electronics list |
+| SC8280XP | 内存总线、UFS、SD | LPDDR4X、UFS 模组或 microSD | Radxa 官方 |
+| SC8280XP | USB 或 UART，未定 | 串口适配板（未选定），其下 7 个 STS3215 走半双工 TTL 总线 | ai_board list |
+| Q8B | 载板与链路未定 | BlueCoin 核心板：STM32F446 加四颗 MP34DT06J 麦克风 | electronics list |
 
 ## Appendix: video dataflow
 
-Dataflow of the low latency video path and the inference branch on the Raspberry Pi 5, colour coded by chip. Solid arrows write to DRAM; dashed arrows read from DRAM. The rates on the arrows are placeholders. Sources: [video transmission list](vendor/components/video_transmission/lists.md).
-
-![video dataflow](vendor/components/video_transmission/dataflow.svg)
+Dataflow of the low latency video path and the inference branch on the Radxa Dragon Q8B, colour coded by chip. The rates on the arrows are placeholders. Diagram: [dataflow.canvas](vendor/components/video_transmission/dataflow.canvas). Sources: [video transmission list](vendor/components/video_transmission/lists.md).
