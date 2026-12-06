@@ -1,10 +1,11 @@
 {
 	"nodes":[
+		{"id":"g_dram","type":"group","x":850,"y":0,"width":280,"height":1720,"label":"DRAM"},
 		{"id":"g_ground","type":"group","x":80,"y":1300,"width":720,"height":620,"label":"Docker"},
-		{"id":"g_dram","type":"group","x":850,"y":216,"width":280,"height":1504,"label":"DRAM"},
 		{"id":"g_pcdram","type":"group","x":500,"y":1420,"width":280,"height":464,"label":"PC DRAM"},
 		{"id":"sensor","type":"text","text":"IMX477 x2, merge board\nMIPI CSI-2 out","x":112,"y":160,"width":300,"height":112,"color":"#D85A30"},
 		{"id":"csi","type":"text","text":"CSID-IFE\nSC8280XP camss","x":112,"y":400,"width":300,"height":112,"color":"#1D9E75"},
+		{"id":"76f99549b1261f1f","type":"text","text":"IMU","x":870,"y":40,"width":240,"height":72,"color":"#378ADD"},
 		{"id":"0fa1446807d5ac66","type":"text","text":"RGB8\n(Low Res Full View)","x":870,"y":420,"width":240,"height":72,"color":"#378ADD"},
 		{"id":"b_yuv","type":"text","text":"RGB8\n(High Res Full View)","x":870,"y":528,"width":240,"height":72,"color":"#378ADD"},
 		{"id":"b_bits","type":"text","text":"Bitstream","x":870,"y":771,"width":240,"height":50,"color":"#378ADD"},
@@ -16,7 +17,7 @@
 		{"id":"cpu_rc","type":"text","text":"CPU\nRFC 7798 RTP head, UDP","x":112,"y":980,"width":300,"height":112,"color":"#1D9E75"},
 		{"id":"f6b068b5a7f006c4","type":"text","text":"Hailo-8\nVision encoder","x":1160,"y":765,"width":300,"height":112,"color":"#BA7517"},
 		{"id":"b_emb","type":"text","text":"Image embeddings\n(Full View)","x":870,"y":1520,"width":240,"height":80,"color":"#378ADD"},
-		{"id":"cpu_vlm","type":"text","text":"NPU and CPU\nVLM inference","x":1290,"y":1504,"width":300,"height":112,"color":"#1D9E75"},
+		{"id":"cpu_vlm","type":"text","text":"NPU and GPU\nVLM inference","x":1290,"y":1504,"width":300,"height":112,"color":"#1D9E75"},
 		{"id":"cpu_mlp","type":"text","text":"CPU\nCerebellum MLP","x":2040,"y":344,"width":300,"height":112,"color":"#1D9E75"},
 		{"id":"95abcbe7b0fd1e21","type":"text","text":"Control","x":2400,"y":370,"width":250,"height":60},
 		{"id":"c2973ed8100e8acc","type":"text","text":"SPI bus","x":2720,"y":344,"width":300,"height":112,"color":"6"},
@@ -26,8 +27,7 @@
 		{"id":"pb_udp","type":"text","text":"UDP packets","x":520,"y":1484,"width":240,"height":208,"color":"#888780"},
 		{"id":"pb_frame","type":"text","text":"Decoded frame","x":520,"y":1724,"width":240,"height":128,"color":"#888780"},
 		{"id":"hailo","type":"text","text":"Hailo-8\nVision encoder","x":1440,"y":600,"width":300,"height":112,"color":"#BA7517"},
-		{"id":"0955040c97c8f9c4","type":"text","text":"Microphone","x":870,"y":328,"width":240,"height":72,"color":"#378ADD"},
-		{"id":"76f99549b1261f1f","type":"text","text":"IMU","x":870,"y":236,"width":240,"height":72,"color":"#378ADD"}
+		{"id":"0955040c97c8f9c4","type":"text","text":"Microphone","x":870,"y":328,"width":240,"height":72,"color":"#378ADD"}
 	],
 	"edges":[
 		{"id":"e1","fromNode":"sensor","fromSide":"bottom","toNode":"csi","toSide":"top","label":"MIPI CSI-2\n3040x1520@60"},
