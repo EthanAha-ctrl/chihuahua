@@ -11,14 +11,17 @@ fail() {
 }
 
 include_training=0
+include_hailo_fastvit=0
 for argument in "$@"; do
   case "$argument" in
     --with-mann-training) include_training=1 ;;
+    --with-hailo-fastvit-sa12) include_hailo_fastvit=1 ;;
     -h|--help)
-      print -- "用法: ./download.sh [--with-mann-training]"
+      print -- "用法: ./download.sh [--with-mann-training] [--with-hailo-fastvit-sa12]"
       print -- "先应用 AI4AnimationPy 的 NumPy 2 兼容补丁；已应用时跳过，冲突时停止。"
       print -- "默认: 下载狗动捕 MotionCapture.zip（33.4 MB）到仓库 artifacts/。"
       print -- "--with-mann-training: 同时下载 MANN Input.txt 和 Output.txt（额外约 1.76 GB）。"
+      print -- "--with-hailo-fastvit-sa12: 同时下载 Hailo Model Zoo 的 fastvit_sa12 预训练权重（42.9 MB）和 Hailo-8 预编译 HEF（10.8 MB）。"
       print -- "已有文件通过大小和 ZIP 完整性检查后跳过；下载或检查失败立即停止。"
       exit 0
       ;;
@@ -84,10 +87,15 @@ validate_file() {
 }
 
 download_file() {
-  local remote_name="$1"
-  local expected_bytes="$2"
-  local target_file="${destination_dir}/MANN-${remote_name}"
-  local source_url="${base_url}/${remote_name}"
+  download_url "${base_url}/$1" "MANN-$1" "$2"
+}
+
+download_url() {
+  local source_url="$1"
+  local target_name="$2"
+  local expected_bytes="$3"
+  local remote_name="${source_url:t}"
+  local target_file="${destination_dir}/${target_name}"
 
   if [[ -e "$target_file" ]]; then
     [[ -f "$target_file" && ! -L "$target_file" ]] || fail "目标不是普通文件: $target_file"
@@ -114,4 +122,16 @@ download_file MotionCapture.zip 33422409
 if (( include_training )); then
   download_file Input.txt 999715040
   download_file Output.txt 762272294
+fi
+
+# Hailo Model Zoo v2.20.0, public S3 bucket; Content-Length values verified on 2026-12-06.
+# Sources:
+# https://github.com/hailo-ai/hailo_model_zoo/blob/v2.20.0/hailo_model_zoo/cfg/networks/fastvit_sa12.yaml
+# https://github.com/hailo-ai/hailo_model_zoo/blob/v2.20.0/docs/public_models/HAILO8/HAILO8_classification.rst
+if (( include_hailo_fastvit )); then
+  hailo_s3="https://hailo-model-zoo.s3.eu-west-2.amazonaws.com"
+  download_url "${hailo_s3}/Classification/fastvit_sa12/pretrained/2023-08-21/fastvit_sa12.zip" \
+    HAILO-fastvit_sa12-pretrained.zip 42871966
+  download_url "${hailo_s3}/ModelZoo/Compiled/v2.20.0/hailo8/fastvit_sa12.hef" \
+    HAILO-fastvit_sa12-hailo8-v2.20.0.hef 10811016
 fi

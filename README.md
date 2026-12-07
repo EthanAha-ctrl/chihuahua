@@ -37,6 +37,7 @@ Get parts ready:
 - m. Ultra low latency video transmission. See [video transmission list](vendor/components/video_transmission/lists.md).
 - n. Hardware HEIC encoding. Encode every frame of the video stream as a HEIC image, that is an intra-only HEVC frame at constant quality, with the hardware video encoder of the Snapdragon 8cx Gen 3 on the Q8B. The mainline Venus driver exposes this as the constant-quality bitrate mode of its HEVC encoder. Whether the kernel of the Q8B provides this path has not been checked.
 - o. Language model profiling on the Hexagon NPU. Run SmolLM2-135M on the Hexagon v68 NPU of a Qualcomm board through QNN, and measure tokens per second, time to first token and memory.
+- p. Integer replica of `fastvit_sa12` as it runs on the Hailo-8. Reimplement the quantized integer model that the Hailo-8 executes, with exactly the same structure, in PyTorch, `torch.fx` or ONNX, whichever form fits, so that it runs on an NVIDIA GPU. The replica is then trained with our own parameters while the structure stays unchanged, so that the trained model deploys to the Hailo-8. The compiled model comes from f.
 
 Hardware on order, as of 2026-12-06. Selection and open items are in the [AI board list](vendor/components/ai_board/lists.md):
 

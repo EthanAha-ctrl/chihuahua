@@ -43,3 +43,12 @@
 [submodule "reference/ai4animation"]
 	path = reference/ai4animation
 	url = https://github.com/sebastianstarke/AI4Animation.git
+[submodule "reference/hailo_model_zoo"]
+	path = reference/hailo_model_zoo
+	url = https://github.com/hailo-ai/hailo_model_zoo.git
+[submodule "reference/hailort"]
+	path = reference/hailort
+	url = https://github.com/hailo-ai/hailort.git
+[submodule "reference/hailo8-toolkit"]
+	path = reference/hailo8-toolkit
+	url = https://github.com/Kostovite/hailo8-toolkit.git
