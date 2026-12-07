@@ -1,0 +1,68 @@
+[
+  {
+    "ttft_s": 12.360555417835712,
+    "total_s": 13.504155723843724,
+    "usage": {
+      "prompt_tokens": 349,
+      "completion_tokens": 8,
+      "total_tokens": 357
+    },
+    "text": "Based on the detailed notes provided, here",
+    "warmup": true
+  },
+  {
+    "ttft_s": 11.240205206908286,
+    "total_s": 12.372483565937728,
+    "usage": {
+      "prompt_tokens": 349,
+      "completion_tokens": 8,
+      "total_tokens": 357
+    },
+    "text": "Based on the detailed notes provided, here",
+    "warmup": false
+  },
+  {
+    "ttft_s": 11.357126594986767,
+    "total_s": 12.542418762110174,
+    "usage": {
+      "prompt_tokens": 349,
+      "completion_tokens": 8,
+      "total_tokens": 357
+    },
+    "text": "Based on the detailed notes provided, here",
+    "warmup": false
+  },
+  {
+    "ttft_s": 11.241652484983206,
+    "total_s": 12.379130760673434,
+    "usage": {
+      "prompt_tokens": 349,
+      "completion_tokens": 8,
+      "total_tokens": 357
+    },
+    "text": "Based on the detailed notes provided, here",
+    "warmup": false
+  },
+  {
+    "ttft_s": 11.347723641898483,
+    "total_s": 12.485075919888914,
+    "usage": {
+      "prompt_tokens": 349,
+      "completion_tokens": 8,
+      "total_tokens": 357
+    },
+    "text": "Based on the detailed notes provided, here",
+    "warmup": false
+  },
+  {
+    "ttft_s": 11.326698124874383,
+    "total_s": 12.456576060969383,
+    "usage": {
+      "prompt_tokens": 349,
+      "completion_tokens": 8,
+      "total_tokens": 357
+    },
+    "text": "Based on the detailed notes provided, here",
+    "warmup": false
+  }
+]

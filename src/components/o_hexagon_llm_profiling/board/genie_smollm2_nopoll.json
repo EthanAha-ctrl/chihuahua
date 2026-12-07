@@ -1,0 +1,55 @@
+{
+  "dialog": {
+    "version": 1,
+    "type": "basic",
+    "max-num-tokens": 128,
+    "context": {
+      "version": 1,
+      "size": 1024,
+      "n-vocab": 49152,
+      "bos-token": 1,
+      "eos-token": 2
+    },
+    "sampler": {
+      "version": 1,
+      "seed": 42,
+      "temp": 1.0,
+      "top-k": 1,
+      "top-p": 1.0
+    },
+    "tokenizer": {
+      "version": 1,
+      "path": "tokenizer.json"
+    },
+    "engine": {
+      "version": 1,
+      "n-threads": 3,
+      "backend": {
+        "version": 1,
+        "type": "QnnHtp",
+        "QnnHtp": {
+          "version": 1,
+          "use-mmap": true,
+          "spill-fill-bufsize": 0,
+          "mmap-budget": 0,
+          "poll": false,
+          "pos-id-dim": 32,
+          "cpu-mask": "0xe0",
+          "kv-dim": 64,
+          "rope-theta": 100000.0
+        },
+        "extensions": "htp_backend_ext_config.json"
+      },
+      "model": {
+        "version": 1,
+        "type": "binary",
+        "binary": {
+          "version": 1,
+          "ctx-bins": [
+            "smollm2_135m_cl1024.bin"
+          ]
+        }
+      }
+    }
+  }
+}

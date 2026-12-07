@@ -1,0 +1,8 @@
+{
+  "path": "7-ort-qnn-ep",
+  "provider": "qnn",
+  "graphs": ".qdq.onnx",
+  "scored_tokens": 4092,
+  "nll": 3.006922443755801,
+  "ppl": 20.22506028699729
+}

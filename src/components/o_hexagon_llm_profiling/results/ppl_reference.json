@@ -1,0 +1,9 @@
+{
+  "repo": "HuggingFaceTB/SmolLM2-135M-Instruct",
+  "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+  "windows": 4,
+  "length": 1024,
+  "scored_tokens": 4092,
+  "nll": 2.9059913414974936,
+  "ppl": 18.283359724326836
+}

@@ -1,0 +1,21 @@
+{
+  "context_bin": "prefill/smollm2/ar128.bin",
+  "ar": 128,
+  "runs": 20,
+  "perf_profile": "burst",
+  "avg": {
+    "netrun_us": 126013,
+    "accel_us": 119047,
+    "rpc_us": 121345,
+    "hvx_threads": 2
+  },
+  "min": {
+    "netrun_us": 118163,
+    "accel_us": 111808,
+    "rpc_us": 113761,
+    "hvx_threads": 2
+  },
+  "load_binary_us": 202669,
+  "prefill_tok_s_accel_avg": 1075.2055910690735,
+  "prefill_tok_s_netrun_avg": 1015.7682143905788
+}

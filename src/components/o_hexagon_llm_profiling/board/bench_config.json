@@ -1,0 +1,55 @@
+{
+  "repeats": 5,
+  "max_new": 128,
+  "cooldown_s": 15,
+  "tokenizer": "/home/ubuntu/component-o/path5/cl1024/tokenizer.json",
+  "prompts": {
+    "long": "The following notes describe the development plan of a small quadruped robot. The mechanical design starts from a set of candidate actuators, each with a known mass, peak torque and gear ratio. Leg segment lengths, the positions of the hip mounts on the body, and the stiffness of a spring placed in parallel with each knee motor are treated as design variables. For every candidate design, a physics simulator is used to train a walking controller with reinforcement learning, starting from the controller of the previous design round so that training time stays short. The simulator also records the joint torques and the contact forces at the feet, and the moments of largest load are passed to a finite element analysis that checks the stresses in the leg tubes and decides their wall thickness. The updated masses and inertias are then fed back into the simulator, and the loop repeats. On the electronics side, the robot carries a main computer with a neural processing unit, two vision accelerators connected over PCI Express, a board that talks to the motors over four CAN buses, a stereo camera pair, a microphone array that estimates the direction of a voice, tactile sensors on the feet, and a chemical sensor in the nose. A small language model runs on the neural processing unit so that the robot can answer simple spoken questions and describe what it sees. The team wants the language model to respond quickly without taking processor time away from the walking controller, which must run at a fixed rate. Based on these notes, list the main engineering risks of the project, explain which of them are most likely to delay a first working prototype, and suggest one concrete experiment for each risk that would reduce the uncertainty early."
+  },
+  "paths": {
+    "5-executorch": {
+      "kind": "5",
+      "cl": 1024,
+      "runner": "/home/ubuntu/component-o/executorch/build-native/examples/qualcomm/oss_scripts/llama/qnn_llama_runner",
+      "backend_dir": "/home/ubuntu/component-o/executorch/build-native/backends/qualcomm",
+      "pte": "/home/ubuntu/component-o/path5/cl1024/kv_llama_qnn.pte",
+      "tokenizer": "/home/ubuntu/component-o/path5/cl1024/tokenizer.json"
+    },
+    "7-ort-burst": {
+      "kind": "7",
+      "cl": 1024,
+      "perf": "burst",
+      "python": "/home/ubuntu/component-o/venv-ort/bin/python",
+      "script": "/home/ubuntu/component-o/path7/ort_llm_runner.py",
+      "model_dir": "/home/ubuntu/component-o/path7/qdq-v3",
+      "adsp_first": "/home/ubuntu/component-o/venv-ort/lib/python3.12/site-packages/onnxruntime_qnn"
+    },
+    "7-ort-default": {
+      "kind": "7",
+      "cl": 1024,
+      "perf": "default",
+      "python": "/home/ubuntu/component-o/venv-ort/bin/python",
+      "script": "/home/ubuntu/component-o/path7/ort_llm_runner.py",
+      "model_dir": "/home/ubuntu/component-o/path7/qdq-v3",
+      "adsp_first": "/home/ubuntu/component-o/venv-ort/lib/python3.12/site-packages/onnxruntime_qnn"
+    },
+    "6-genie": {
+      "kind": "6",
+      "genie": "/home/ubuntu/component-o/qairt-2.49/usr/bin/genie-t2t-run",
+      "config": "genie_smollm2.json",
+      "cwd": "/home/ubuntu/component-o/path6"
+    },
+    "6-genie-nopoll": {
+      "kind": "6",
+      "genie": "/home/ubuntu/component-o/qairt-2.49/usr/bin/genie-t2t-run",
+      "config": "genie_smollm2_nopoll.json",
+      "cwd": "/home/ubuntu/component-o/path6"
+    },
+    "control-qwen2.5-0.5b-genie": {
+      "kind": "6",
+      "genie": "/home/ubuntu/component-o/qairt-2.49/usr/bin/genie-t2t-run",
+      "config": "qwen2.5-0.5B-1k-htp-bench.json",
+      "cwd": "/home/ubuntu/component-o/control-qwen2.5-0.5b-v68"
+    }
+  }
+}

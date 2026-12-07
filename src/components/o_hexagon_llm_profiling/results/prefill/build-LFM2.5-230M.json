@@ -1,0 +1,18 @@
+{
+  "repo": "LiquidAI/LFM2.5-230M",
+  "revision": "40cb2ad3b3044d5a41eee083a6103c8b523afa45",
+  "model_type": "lfm2",
+  "ar": 128,
+  "cl": 1024,
+  "params": 229693184,
+  "reference": {
+    "tokens": 24,
+    "rel_max_err": 2.7519174636836397e-06,
+    "top1_agreement": 1.0
+  },
+  "emulator": {
+    "rel_max_err": 0.9267457127571106,
+    "top1_agreement": 0.546875
+  },
+  "context_binary": "/work/out/prefill/LFM2.5-230M/ar128_cl1024.bin"
+}

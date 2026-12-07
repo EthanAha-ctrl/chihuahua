@@ -1,0 +1,18 @@
+{
+  "repo": "ibm-granite/granite-4.0-350m",
+  "revision": "bd8a1497065c0d6ba1ef19af6b0d2b14bacf71c2",
+  "model_type": "granitemoehybrid",
+  "ar": 128,
+  "cl": 1024,
+  "params": 352379904,
+  "reference": {
+    "tokens": 44,
+    "rel_max_err": 0.0002539088309276849,
+    "top1_agreement": 1.0
+  },
+  "emulator": {
+    "rel_max_err": 1.1795909404754639,
+    "top1_agreement": 0.0078125
+  },
+  "context_binary": "/work/out/prefill/granite-4.0-350m/ar128_cl1024.bin"
+}

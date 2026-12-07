@@ -1,0 +1,21 @@
+{
+  "context_bin": "prefill/granite-4.0-350m/ar128_cl1024.bin",
+  "ar": 128,
+  "runs": 20,
+  "perf_profile": "burst",
+  "avg": {
+    "netrun_us": 237863,
+    "accel_us": 227767,
+    "rpc_us": 229843,
+    "hvx_threads": 2
+  },
+  "min": {
+    "netrun_us": 230906,
+    "accel_us": 222076,
+    "rpc_us": 223931,
+    "hvx_threads": 2
+  },
+  "load_binary_us": 414972,
+  "prefill_tok_s_accel_avg": 561.9778106573823,
+  "prefill_tok_s_netrun_avg": 538.1248870147942
+}

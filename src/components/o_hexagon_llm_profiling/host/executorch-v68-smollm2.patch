@@ -1,0 +1,13 @@
+diff --git a/examples/qualcomm/oss_scripts/llama/static_llm_quant_recipe.py b/examples/qualcomm/oss_scripts/llama/static_llm_quant_recipe.py
+index bb43cb0fd2..bdc5de6ac6 100644
+--- a/examples/qualcomm/oss_scripts/llama/static_llm_quant_recipe.py
++++ b/examples/qualcomm/oss_scripts/llama/static_llm_quant_recipe.py
+@@ -735,6 +735,8 @@ class Smollm2QuantRecipe(StaticLLMQuantRecipe):
+             act_observer=MinMaxObserver,
+             granularity=QuantGranularity.PER_CHANNEL,
+         )
++        # HTP v68 rejects 16-bit x 16-bit matmul (16-bit KV cache needs v73+).
++        self.recipe.custom_quant_annotations.append(annotate_kv_8bit)
+ 
+ 
+ class Smollm2QATQuantRecipe(StaticLLMQATRecipe):

@@ -1,0 +1,16 @@
+# Host toolchain for component o: ahead-of-time compilation for the Hexagon v68 HTP.
+# ExecuTorch requires g++ >= 13, hence Ubuntu 24.04. QAIRT x86 libraries are linked
+# against libc++, provided by the clang packages.
+FROM docker.io/library/ubuntu:24.04
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential g++ cmake ninja-build git git-lfs curl ca-certificates \
+      python3 python3-dev python3-venv unzip zstd pkg-config \
+      clang lld libc++-dev libc++abi-dev libc++1 libc++abi1 \
+ && rm -rf /var/lib/apt/lists/*
+
+# uv version pinned in ci/external-tools.toml
+COPY --from=ghcr.io/astral-sh/uv:0.11.7 /uv /uvx /usr/local/bin/
+
+WORKDIR /work

@@ -1,0 +1,21 @@
+{
+  "context_bin": "prefill/LFM2.5-230M/ar128_cl1024.bin",
+  "ar": 128,
+  "runs": 20,
+  "perf_profile": "burst",
+  "avg": {
+    "netrun_us": 95378,
+    "accel_us": 88723,
+    "rpc_us": 90830,
+    "hvx_threads": 2
+  },
+  "min": {
+    "netrun_us": 88692,
+    "accel_us": 82584,
+    "rpc_us": 84338,
+    "hvx_threads": 2
+  },
+  "load_binary_us": 340708,
+  "prefill_tok_s_accel_avg": 1442.6924247376667,
+  "prefill_tok_s_netrun_avg": 1342.0285600452935
+}
