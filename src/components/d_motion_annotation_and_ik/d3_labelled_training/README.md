@@ -1,4 +1,4 @@
-![[d3_block_diagram.png]]
+![d3 框图](../../../../docs/d3_block_diagram.png)
 
 # d3：参考运动的物理跟踪教师与 MaskedMimic 学生
 
@@ -161,7 +161,7 @@ kp 与 kd 是动作到力矩的增益，决定策略能否在力矩限内表达�
 | 力矩饱和的执行器 | 0.13% |
 | 最高归一化温升 ϑ | 0.056 |
 
-![[d3_single_clip_tracking.gif]]
+![单片段跟踪回放](../../../../docs/d3_single_clip_tracking.gif)
 
 图 1　第 500 次迭代的策略跟踪 `D1_007_KAN01_001` 的前 7 s。不透明的机体为仿真，半透明绿色的机体为参考。由 `play.py --gif` 录制（640 × 480，25 fps），再以 ffmpeg 截取前 7 s、缩放至 480 像素宽并量化为 64 色。
 
