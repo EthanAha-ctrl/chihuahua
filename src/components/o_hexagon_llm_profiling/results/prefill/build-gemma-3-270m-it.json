@@ -1,0 +1,18 @@
+{
+  "repo": "google/gemma-3-270m-it",
+  "revision": "ac82b4e820549b854eebf28ce6dedaf9fdfa17b3",
+  "model_type": "gemma3_text",
+  "ar": 128,
+  "cl": 1024,
+  "params": 268098176,
+  "reference": {
+    "tokens": 22,
+    "rel_max_err": 9.9174330898677e-06,
+    "top1_agreement": 1.0
+  },
+  "emulator": {
+    "rel_max_err": 0.977516770362854,
+    "top1_agreement": 0.2578125
+  },
+  "context_binary": "/work/out/prefill/gemma-3-270m-it/ar128_cl1024.bin"
+}

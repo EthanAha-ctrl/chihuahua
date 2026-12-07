@@ -1,0 +1,21 @@
+{
+  "context_bin": "prefill/gemma-3-270m-it/ar128_cl1024.bin",
+  "ar": 128,
+  "runs": 20,
+  "perf_profile": "burst",
+  "avg": {
+    "netrun_us": 80920,
+    "accel_us": 64017,
+    "rpc_us": 66215,
+    "hvx_threads": 2
+  },
+  "min": {
+    "netrun_us": 75319,
+    "accel_us": 60682,
+    "rpc_us": 62428,
+    "hvx_threads": 2
+  },
+  "load_binary_us": 272563,
+  "prefill_tok_s_accel_avg": 1999.468891075808,
+  "prefill_tok_s_netrun_avg": 1581.8091942659416
+}
