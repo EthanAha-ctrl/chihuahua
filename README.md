@@ -12,6 +12,10 @@ The loop will be:
 
 With that we'll be able to get an quadrupedal robot that is highly optimized for `wild survival` which is defined by the 3K tasks.
 
+![单片段跟踪回放](docs/d3_single_clip_tracking.gif)
+
+图 1　第 500 次迭代的策略跟踪 `D1_007_KAN01_001` 的前 7 s。不透明的机体为仿真，半透明绿色的机体为参考。
+
 To make it happen, the project comes in two phases.
 
 ## Phase 1, proof of concept
