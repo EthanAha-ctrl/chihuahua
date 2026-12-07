@@ -27,8 +27,33 @@ dependencies = [
     "warp-lang>=1.15.0",
 ]
 
+[dependency-groups]
+# Component o, host side: SmolLM2-135M export and QDQ quantization for the Hexagon v68 HTP.
+hexagon-host = [
+    "torch>=2.9",
+    "transformers>=4.57",
+    "onnx>=1.19",
+    "onnxruntime==1.26.0",
+    "safetensors>=0.6",
+    "huggingface-hub>=0.36",
+    "pyarrow>=18",
+]
+# Component o, path 8b: ONNX -> TFLite conversion and full-integer quantization.
+hexagon-tflite = [
+    "onnx2tf[tensorflow]>=2.6",
+    "tensorflow>=2.20",
+    "ai-edge-quantizer>=0.5",
+    "ai-edge-litert>=2.1",
+    "onnx-graphsurgeon>=0.5",
+    "sng4onnx>=1.0",
+    "onnxsim>=0.4",
+    "tokenizers>=0.20",
+]
+
 [tool.uv]
 package = false
+# The TFLite toolchain pins onnx/protobuf/numpy differently from the export toolchain.
+conflicts = [[{ group = "hexagon-host" }, { group = "hexagon-tflite" }]]
 # mjviser 0.0.17 depends on mujoco-core 4.x, whose files overwrite the mujoco 3.16 package.
 constraint-dependencies = [
     "mjviser<0.0.17",
