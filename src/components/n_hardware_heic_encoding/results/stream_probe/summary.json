@@ -1,0 +1,970 @@
+[
+ {
+  "name": "A",
+  "prepend_sps_and_pps_to_idr": "0",
+  "video_gop_size": "-",
+  "video_bitrate_mode": "-",
+  "constant_quality": "-",
+  "bytes": 594441,
+  "pictures": 12,
+  "slices_per_picture": [
+   2
+  ],
+  "param_set_placement": "仅码流开头",
+  "picture_sequence": "I P P P P P P P P P P P",
+  "detail": [
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   }
+  ]
+ },
+ {
+  "name": "B",
+  "prepend_sps_and_pps_to_idr": "0",
+  "video_gop_size": "4",
+  "video_bitrate_mode": "-",
+  "constant_quality": "-",
+  "bytes": 620211,
+  "pictures": 12,
+  "slices_per_picture": [
+   2
+  ],
+  "param_set_placement": "仅码流开头",
+  "picture_sequence": "I P P P P I P P P P I P",
+  "detail": [
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   }
+  ]
+ },
+ {
+  "name": "C",
+  "prepend_sps_and_pps_to_idr": "1",
+  "video_gop_size": "4",
+  "video_bitrate_mode": "-",
+  "constant_quality": "-",
+  "bytes": 620377,
+  "pictures": 12,
+  "slices_per_picture": [
+   2
+  ],
+  "param_set_placement": "每个 IDR 前",
+  "picture_sequence": "I P P P P I P P P P I P",
+  "detail": [
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   }
+  ]
+ },
+ {
+  "name": "D",
+  "prepend_sps_and_pps_to_idr": "0",
+  "video_gop_size": "1",
+  "video_bitrate_mode": "-",
+  "constant_quality": "-",
+  "bytes": 652238,
+  "pictures": 12,
+  "slices_per_picture": [
+   2
+  ],
+  "param_set_placement": "仅码流开头",
+  "picture_sequence": "I P I P I P I P I P I P",
+  "detail": [
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   }
+  ]
+ },
+ {
+  "name": "E",
+  "prepend_sps_and_pps_to_idr": "1",
+  "video_gop_size": "1",
+  "video_bitrate_mode": "-",
+  "constant_quality": "-",
+  "bytes": 652653,
+  "pictures": 12,
+  "slices_per_picture": [
+   2
+  ],
+  "param_set_placement": "每个 IDR 前",
+  "picture_sequence": "I P I P I P I P I P I P",
+  "detail": [
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   }
+  ]
+ },
+ {
+  "name": "F",
+  "prepend_sps_and_pps_to_idr": "1",
+  "video_gop_size": "1",
+  "video_bitrate_mode": "2",
+  "constant_quality": "90",
+  "bytes": 1099423,
+  "pictures": 12,
+  "slices_per_picture": [
+   2
+  ],
+  "param_set_placement": "每个 IDR 前",
+  "picture_sequence": "I P I P I P I P I P I P",
+  "detail": [
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": false,
+    "nal_type": 1,
+    "slice_type": "P",
+    "slices": 2,
+    "param_sets": []
+   }
+  ]
+ },
+ {
+  "name": "G",
+  "prepend_sps_and_pps_to_idr": "1",
+  "video_gop_size": "0",
+  "video_bitrate_mode": "-",
+  "constant_quality": "-",
+  "bytes": 503332,
+  "pictures": 12,
+  "slices_per_picture": [
+   2
+  ],
+  "param_set_placement": "每个 IDR 前",
+  "picture_sequence": "12 个 IDR",
+  "detail": [
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   }
+  ]
+ },
+ {
+  "name": "H",
+  "prepend_sps_and_pps_to_idr": "1",
+  "video_gop_size": "0",
+  "video_bitrate_mode": "2",
+  "constant_quality": "90",
+  "bytes": 985604,
+  "pictures": 12,
+  "slices_per_picture": [
+   2
+  ],
+  "param_set_placement": "每个 IDR 前",
+  "picture_sequence": "12 个 IDR",
+  "detail": [
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   },
+   {
+    "idr": true,
+    "nal_type": 19,
+    "slice_type": "I",
+    "slices": 2,
+    "param_sets": [
+     32,
+     33,
+     34
+    ]
+   }
+  ]
+ }
+]
