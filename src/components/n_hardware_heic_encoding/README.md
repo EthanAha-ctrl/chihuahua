@@ -59,7 +59,7 @@ Q8B 到货前，实验在 Thundercomm RUBIK Pi 3（QCS6490）上进行。
 
 ### 3.2 实验平台的码流实测
 
-为确定参数集的发出方式与全帧内的实现手段，于 2026-12-08 在实验平台上作一组短推流。输入为 GStreamer `videotestsrc` 的 SMPTE 测试图，12 帧，1536×1536 NV12，标称 60 fps；编码经 `v4l2h265enc` 的 `extra-controls` 设置控件，输出为 byte-stream 格式的 HEVC 码流。解析在板上进行：按起始码切分 NAL 单元，读取 NAL 类型；对 VCL NAL 去除防竞争字节后读取 slice header 的 `first_slice_segment_in_pic_flag` 与 `slice_type`，其中 `num_extra_slice_header_bits` 取自 PPS。推流与解析分别由 `board/stream_probe.sh` 与 `board/scan_hevc.py` 实现，下表即后者生成的 `results/stream_probe/summary.md`；逐帧记录、运行环境与编码日志见同一目录。复现方法见第 6 节。
+为确定参数集的发出方式与全帧内的实现手段，于 2026-12-08 在实验平台上作一组短推流。输入为 GStreamer `videotestsrc` 的 SMPTE 测试图，12 帧，1536×1536 NV12，标称 60 fps；编码经 `v4l2h265enc` 的 `extra-controls` 设置控件，输出为 byte-stream 格式的 HEVC 码流。解析在板上进行：按起始码切分 NAL 单元，读取 NAL 类型；对 VCL NAL 去除防竞争字节后读取 slice header 的 `first_slice_segment_in_pic_flag` 与 `slice_type`，其中 `num_extra_slice_header_bits` 取自 PPS。推流与解析分别由 `board/stream_probe.sh` 与 `board/scan_hevc.py` 实现，下表即后者生成的 `results/stream_probe/summary.md`；逐帧记录与运行环境见同一目录。复现方法见第 6 节。
 
 | 配置 | Prepend SPS and PPS to IDR | Video GOP Size | 码率模式 | 参数集出现位置 | 帧型序列 | 每帧 slice 数 | 码流字节数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -156,7 +156,7 @@ src/components/n_hardware_heic_encoding/
   host/
     run_stream_probe.py  拷贝 board/ 至板上、运行、取回结果
   results/
-    stream_probe/        summary.md、summary.json、configs.tsv、env.txt、logs/
+    stream_probe/        summary.md、summary.json、configs.tsv、env.txt
 ```
 
 板上工作目录为 `~/component-n`，码流保留在 `~/component-n/stream_probe/streams/`，不取回主机。
