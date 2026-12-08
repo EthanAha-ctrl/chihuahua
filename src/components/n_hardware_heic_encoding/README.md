@@ -8,8 +8,9 @@ Q8B 到货前，实验在 Thundercomm RUBIK Pi 3（QCS6490）上进行。
 - mainline 内核中，SC8280XP 只能由 iris 驱动接管，而 iris 的全部编码器能力表把码率模式限定为 VBR 与 CBR。Venus 驱动实现了 CQ，但其设备匹配表不含 SC8280XP。
 
 另据粗略估算，链路预算下每帧可用的字节数比全帧内编码在常见可用质量下的帧大小小约 28 至 108 倍。
+实测中，1536×1536 的全帧内帧在 `Constant Quality` = 1 时为 9.4 至 19.0 KB（平涂插画素材），为链路预算下每帧字节数的 9 至 71 倍。
 
-本文档处于设计阶段：第 5 节的实验尚未实施；第 3.2 节的短推流已确认参数集的发出方式、全帧内的实现手段与 CQ 设置可被接受，CQ 的质量行为尚待 S4 测定。
+本文档处于设计阶段：第 5 节的实验尚未实施。第 3.2 至 3.4 节的实测已确定参数集的发出方式、全帧内的实现手段、tile 划分，以及 CQ 与帧大小、PSNR 的关系。3072×1536@60 在实验平台上被固件拒绝，该规格下的 CPU 负载因此未能测得（第 3.5 节）。
 
 ## 1. 范围与定位
 
@@ -33,7 +34,7 @@ Q8B 到货前，实验在 Thundercomm RUBIK Pi 3（QCS6490）上进行。
 | SoC   | QCS6490（设备树 `qcom,sc7280`）                                                                          | SC8280XP                                                                                                  |
 | 视频 IP | VPU20，单 pipe（固件 `vpu20_p1`）                                                                         | VPU20，4 pipe（mainline 固件名 `vpu20_p4`）                                                                     |
 | 系统    | Ubuntu 24.04.5，内核 6.8.0-1084-qcom                                                                   | 未定                                                                                                        |
-| 视频驱动  | downstream msm_vidc，模块 `iris_vpu`，由 `linux-modules-6.8.0-1084-qcom` 提供（`kernel/ubuntu/qcom/video/`） | 若用 mainline 内核则为 iris，见 3.3 节                                                                             |
+| 视频驱动  | downstream msm_vidc，模块 `iris_vpu`，由 `linux-modules-6.8.0-1084-qcom` 提供（`kernel/ubuntu/qcom/video/`） | 若用 mainline 内核则为 iris，见 3.6 节                                                                             |
 | 视频节点  | 设备树 `video-codec@aa00000`，`qcom,qcm6490-iris-vpu`                                                   | `sc8280xp.dtsi` 中 `video-codec@aa00000`，`"qcom,sc8280xp-iris", "qcom,sm8250-venus"`，`status = "disabled"` |
 | 固件    | video-firmware 2.4.2（构建于 2024-11-12）                                                                | —                                                                                                         |
 | 访问    | `ssh ubuntu@q6490`                                                                                  | —                                                                                                         |
@@ -78,12 +79,74 @@ Q8B 到货前，实验在 Thundercomm RUBIK Pi 3（QCS6490）上进行。
 
 1. **参数集。** `Prepend SPS and PPS to IDR` = 1 时，每个 IDR 之前依次出现 VPS、SPS 与 PPS，控件名中未列出的 VPS 同样被重复发出；该控件为 0 时，三者只在码流开头出现一次。每个 IDR 帧因此可以独立解码。
 2. **全帧内。** msm_vidc 中 `Video GOP Size` 的含义为相邻两个 I 帧之间的 P 帧数：取 4 时 I 帧周期为 5 帧，取 1 时 I 帧与 P 帧交替，只有取 0 时每帧均为 IDR。全帧内编码因此以 GOP Size = 0、B Frames = 0 实现。
-3. **slice 数。** 所有配置下每帧均编为 2 个 slice segment，第二个的 `first_slice_segment_in_pic_flag` 为 0，`Slice Partitioning Method` 为默认的 Single。切分的成因就不知道了。这一结构影响 RFC 7798 的分包。
+3. **slice 数。** 所有配置下每帧均编为 2 个 slice segment，第二个的 `first_slice_segment_in_pic_flag` 为 0，`Slice Partitioning Method` 为默认的 Single。成因为 tile 划分，见第 3.3 节。
 4. **CQ。** 在相同 GOP 下，CQ 90 的码流约为默认 VBR 的 1.7 倍（F 对 E）与 2.0 倍（H 对 G），说明 CQ 设置被固件接受并改变了码率控制。推流后未读回控件值，固件内部是否按恒定质量运行就不知道了。默认 VBR 的目标码率为 20 Mbps，12 帧在 60 fps 下对应 20×10⁶ · 12 / 60 / 8 = 500 000 B，与表中 VBR 配置的 503 332 至 652 653 B 同一量级；VBR 配置之间的大小差异因此主要反映码率控制，与帧型的关系不大。
 
 8 次推流的返回码均为 0。dmesg 中同期出现 `msm_vidc_enum_frameintervals`、`msm_vidc_reqbufs`、`msm_venc_g_selection` 与 `msm_vidc_exportbuf` 的报错，其时序与 GStreamer 协商阶段的能力探测一致，未影响编码。测试图为静态内容，帧大小不代表实拍画面，S4 的结论须以实拍或测试序列为准。
 
-### 3.3 目标平台：mainline 内核
+### 3.3 tile 划分
+
+为确定每帧 2 个 slice 的成因，以 GOP Size = 0、SMPTE 测试图、声明 60 fps，对若干帧尺寸各编 3 帧，解析 SPS、PPS 与每个 slice 的 `slice_segment_address`。
+
+| 帧尺寸 | CTB 网格 | `tiles_enabled_flag` | tile 列宽（CTB） | 每帧 slice 数 | 各 slice 起始地址 |
+| --- | --- | --- | --- | --- | --- |
+| 512×512 | 16×16 | 0 | 无 tile | 1 | 0 |
+| 512×1536 | 16×48 | 0 | 无 tile | 1 | 0 |
+| 1024×1024 | 32×32 | 1 | 21、11 | 2 | 0、21 |
+| 1536×512 | 48×16 | 1 | 21、27 | 2 | 0、21 |
+| 1536×1536 | 48×48 | 1 | 21、27 | 2 | 0、21 |
+| 2048×2048 | 64×64 | 1 | 21、21、22 | 3 | 0、21、42 |
+| 3840×2160 | — | — | — | 编码失败，见第 3.5 节 | — |
+
+1. **CTB 为 32×32。** 1536 = 48 × 32 为整数个 CTB，1520 = 47.5 × 32 则不是；SPS 中无 conformance window。
+2. **切分只取决于宽度。** 宽度为 512 时不启用 tile，高度由 512 增至 1536 亦然。启用 tile 时只有 tile 列，`num_tile_rows_minus1` = 0。
+3. **列宽固定。** 除最后一列外，每列宽 21 个 CTB，即 672 像素，最后一列取余数。1536 宽的帧在 x = 672 处分为 672 与 864 像素两列。开始切分的宽度位于 512 与 1024 之间，列数由 2 变 3 的宽度位于 1536 与 2048 之间，确切阈值未测；固件取 21 个 CTB 的原因就不知道了。
+4. **每个 tile 一个独立 slice。** PPS 中 `dependent_slice_segments_enabled_flag` = 0，`loop_filter_across_tiles_enabled_flag` = 1，`pps_loop_filter_across_slices_enabled_flag` = 1。
+
+该结构对传输的含义如下。一个访问单元含多个 VCL NAL，RTP 的 marker 位置于最后一个 NAL，属 RFC 7798 的常规情形；实拍画面下每个 slice 均大于 MTU，分片与 slice 数无关。帧内预测与 CABAC 上下文在 tile 边界断开，码率因此略增，增量未测。slice 相互独立，一个 tile 的丢包不影响另一个 tile 的解码。3072 宽的拼接帧的 tile 边界按 672 像素排列，不与两眼的分界 x = 1536 重合。
+
+本节的推流与解析以临时脚本完成，尚未并入 `board/`。
+
+### 3.4 恒定质量扫描
+
+**素材。** 三种 1536×1536 的画面：Ubuntu 壁纸 `Monument_valley_by_orbitelambda.jpg`（4736×2656，色块风格的插画）的居中原生裁剪；同图居中裁出 2656×2656 后缩至 1536×1536，单位像素的细节较多；GStreamer 的 SMPTE 测试图，含一块随机噪声。前两者为平涂色块，比相机画面易于压缩，本节的帧大小因此是相机画面的下限参考。
+
+**方法。** GOP Size = 0，`Prepend SPS and PPS to IDR` = 1，每种设置编 3 帧，帧大小取三帧平均（含参数集）。码流取回 PC，由 `host/wrap_heic.py` 将第一帧不经重编码地封装为 HEIC（开销 329 B），以 ffmpeg 8.0 软件解码。PSNR-Y 的参考为源 PNG 按 BT.601、limited range 转出的亮度，与码流 VUI 所标的 `smpte170m`、`tv` 一致；滤镜为 `[0:v]format=gray[a];[1:v]scale=in_range=pc:out_range=tv:out_color_matrix=bt601,format=gray[b];[a][b]psnr`。封装后的图像与两张源图见 `results/cq_sweep/`，文件名中的 `photo` 指原生裁剪，`scaled` 指缩放。
+
+| Constant Quality | 原生裁剪（B/帧） | 原生裁剪 PSNR-Y（dB） | 缩放（B/帧） | 缩放 PSNR-Y（dB） | SMPTE（B/帧） | 缩放，双目 60 fps 码率（Mbps） |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 9 447 | 42.73 | 18 966 | 38.89 | 38 965 | 18.2 |
+| 10 | 10 341 | 43.12 | 20 738 | 39.48 | 42 246 | 19.9 |
+| 30 | 10 558 | 43.64 | 21 743 | 40.16 | 45 228 | 20.9 |
+| 50 | 12 681 | 44.71 | 26 215 | 41.38 | 51 990 | 25.2 |
+| 70 | 14 145 | 45.22 | 28 711 | 42.02 | 55 793 | 27.6 |
+| 80 | 16 801 | 46.31 | 34 973 | 43.51 | 58 221 | 33.6 |
+| 90（默认） | 25 321 | 47.96 | 51 080 | 45.95 | 81 119 | 49.0 |
+| 100 | 132 689 | 50.65 | 258 501 | 50.36 | 153 210 | 248.2 |
+| 默认 VBR | 12 764 | 44.87 | 26 335 | 41.60 | 38 936 | 25.3 |
+
+1. **CQ 的整个取值范围位于高画质区间。** `Constant Quality` = 1 时 PSNR-Y 已为 38.9 至 42.7 dB；由 1 至 80，帧大小只增至约 1.8 倍，由 90 至 100 增至约 5 倍。经在 Windows 的 HEIC 查看器中目视，`Constant Quality` = 1 的图像可以接受。
+2. **CQ 不能使帧大小接近链路预算。** 缩放素材在 `Constant Quality` = 1 时为 18 966 B，是 1 Mbps 预算下每帧 1042 B 的 18 倍、256 kbps 预算下每帧 267 B 的 71 倍；原生裁剪为 9 倍与 35 倍。
+3. **PSNR 的上限。** `Constant Quality` = 100 时约 50.5 dB，可能受参考图 RGB 至 YUV 取整的限制。SMPTE 素材未测 PSNR。
+4. **默认 VBR。** 目标码率 20 Mbps 下的帧大小与 `Constant Quality` = 50 相近。
+
+板上的硬件解码器（`v4l2h265dec`）不作为参考：以其回环得到的 PSNR 在所有质量档均为 32 至 33 dB，亮度均值由 120.4 变为 123.8，反映的是解码链路的偏差。板上的编码步骤以临时脚本完成，尚未并入 `board/`。
+
+### 3.5 规格上限与会话泄漏
+
+| 帧尺寸与声明帧率 | 宏块率（MB/s，16×16） | 结果 |
+| --- | --- | --- |
+| 2048×2048@60 | 983 040 | 完成（3 帧） |
+| 3072×1536@60 | 1 105 920 | 固件拒绝 |
+| 3840×2160@60 | 1 944 000 | 固件拒绝 |
+
+固件的报错为 `encWorkerCalcNextFrame(1762): 3072 X 1536 @ 60 with 1 Pipe and fuseMonitorVal 0 is not supported`，3840×2160@60 同此。驱动一侧的准入检查通过，拒绝发生在固件。单 pipe 的上限因此位于 983 040 与 1 105 920 MB/s 之间；4096×2160@30 为 1 036 800 MB/s，落在这一区间内，与“每条 pipe 一路 4K30”的预算相容。上限由宏块率决定还是由宽度决定，以及 `fuseMonitorVal` 的含义，就不知道了。3072×1536@60 即双目 1536×1536@60 的拼接帧，实验平台不能承载；该规格下的 CPU 负载因此未能测得。
+
+驱动的准入上限由其报错读出：全部会话的宏块数之和不超过 77 522 MB（`msm_vidc_check_core_mbpf`），4K 会话不超过 2 路（`msm_vidc_check_max_sessions`）。
+
+**会话泄漏。** 固件报致命错误（`session error received 0x4000003`）后，该会话在进程退出后仍留在驱动的运行实例表中，并继续计入上述宏块数。一次 3840×2160@60 与三次 3072×1536@60 的失败累计 32 400 + 3 × 18 432 = 87 696 MB，已超过 77 522 MB，此后包括 1536×1536 在内的任何新会话均在 `STREAMON` 时以 −12 被拒。截至 2026-12-08，实验平台的编码器处于这一状态，需重新加载 `iris_vpu` 模块或重启方能恢复。在该驱动上试探超出能力的规格须计入这一代价。
+
+### 3.6 目标平台：mainline 内核
 
 查证对象为 torvalds/linux master，于 2026-12-07 读取。
 
@@ -115,11 +178,11 @@ SM8350 与 SC8280XP 的 iris 支持另有补丁系列 "media: iris: introduce SM
 | `video_transmission/lists.md` | 256 kbps | 2133 bit | 267 B | 9.2×10⁻⁴ |
 | `dataflow.canvas` 箭头标注（占位值） | 1 Mbps | 8333 bit | 1042 B | 3.6×10⁻³ |
 
-全帧内 HEVC 帧在常见可用质量下约为 0.1 bpp 以上。这是经验值，S4 将实测。按 0.1 bpp 计，单帧约 28.9 KB，为上表两种预算下每帧字节数的约 108 倍与 28 倍。此外，CQ 模式不约束码率，帧大小随画面内容变化。
+全帧内 HEVC 帧在常见可用质量下约为 0.1 bpp 以上。这是经验值，S4 将实测。按 0.1 bpp 计，单帧约 28.9 KB，为上表两种预算下每帧字节数的约 108 倍与 28 倍。此外，CQ 模式不约束码率，帧大小随画面内容变化。第 3.4 节的实测与此估算相容：平涂插画素材在 `Constant Quality` 50 至 90 之间为 0.04 至 0.17 bpp，`Constant Quality` = 1 时为 0.032 至 0.064 bpp。
 
 ### 4.2 吞吐
 
-双目输入的像素率为 2 · 1520² · 60 ≈ 277.2 Mpix/s，按 1536 对齐后约 283.1 Mpix/s。4K30 对应 3840 · 2160 · 30 ≈ 248.8 Mpix/s。若 QCS6490 的编码能力为 4K30（此规格本组件尚未核对），实验平台可能无法满额承载双目 60 fps。SC8280XP 有 4 条 pipe，吞吐上限更高。
+双目输入的像素率为 2 · 1520² · 60 ≈ 277.2 Mpix/s，按 1536 对齐后约 283.1 Mpix/s。4K30 对应 3840 · 2160 · 30 ≈ 248.8 Mpix/s。若 QCS6490 的编码能力为 4K30（此规格本组件尚未核对），实验平台可能无法满额承载双目 60 fps。SC8280XP 有 4 条 pipe，吞吐上限更高。实测中 3072×1536@60 被实验平台的固件拒绝（第 3.5 节）。
 
 ### 4.3 结果的可迁移性
 
@@ -127,7 +190,7 @@ SM8350 与 SC8280XP 的 iris 支持另有补丁系列 "media: iris: introduce SM
 | -------------------------- | --------------------------- | ----------------- |
 | V4L2 控件语义、码流结构、质量参数与帧大小的关系 | 大体可以，前提是 Q8B 的内核也用 msm_vidc | 同属 VPU20，HFI 接口同代 |
 | 吞吐与单帧时延                    | 不可                          | pipe 数为 1 与 4     |
-| mainline 路径                | 不可                          | 3.3 节             |
+| mainline 路径                | 不可                          | 3.6 节             |
 |                            |                             |                   |
 
 ## 5. 实验设计
@@ -155,8 +218,10 @@ src/components/n_hardware_heic_encoding/
     scan_hevc.py         NAL 与 slice header 解析，生成 summary.json 与 summary.md
   host/
     run_stream_probe.py  拷贝 board/ 至板上、运行、取回结果
+    wrap_heic.py         在 PC 上将 HEVC 码流的第一帧不经重编码地封装为 HEIC
   results/
     stream_probe/        summary.md、summary.json、configs.tsv、env.txt
+    cq_sweep/            第 3.4 节的 27 个 HEIC 图像与 2 张源图
 ```
 
 板上工作目录为 `~/component-n`，码流保留在 `~/component-n/stream_probe/streams/`，不取回主机。
@@ -171,9 +236,19 @@ uv run --no-project python src/components/n_hardware_heic_encoding/host/run_stre
 
 板上也可直接运行：`bash board/stream_probe.sh OUT_DIR`。
 
+HEIC 封装在 PC 上进行，参数为码流文件或含 `.265` 文件的目录，输出 `.heic` 于同一目录：
+
+```
+uv run --no-project python src/components/n_hardware_heic_encoding/host/wrap_heic.py STREAM_OR_DIR
+```
+
+第 3.3 至 3.5 节的板端步骤尚无仓库内的脚本。
+
 ## 7. 局限与待定事项
 
-- 第 3.2 节的推流以静态测试图进行，只确认了码流结构与 CQ 设置可被接受；CQ 下质量参数与帧大小、画质的关系以 S4 为准。
-- 4.1 节的 0.1 bpp 为经验值，4.2 节的 QCS6490 编码规格未经核对。
-- Q8B 所用内核与视频驱动未定，3.3 节只覆盖 mainline 情形。
+- 第 3.4 节的素材为平涂插画与测试图，不含传感器噪声；相机画面在同一 `Constant Quality` 下的帧大小以 S4 为准。
+- 第 3.3 至 3.5 节的板端步骤以临时脚本完成，尚不能由仓库内的命令复现。
+- 实验平台的编码器因会话泄漏处于不可用状态（第 3.5 节），恢复前不能进行新的推流。
+- 4.2 节的 QCS6490 编码规格未经核对；第 3.5 节给出的是实测区间，上限的判据未定。
+- Q8B 所用内核与视频驱动未定，3.6 节只覆盖 mainline 情形。
 - 4.1 节显示码率预算与全帧内恒定质量编码之间存在约 28 至 108 倍的差距，组件 n 与组件 m 的目标须在此基础上重新取舍。
