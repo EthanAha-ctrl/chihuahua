@@ -11,11 +11,11 @@
 
 DFC 固定了 numpy 1.26.4 与 scipy 1.12.0，与仓库顶层环境冲突，因此本目录是独立的 uv 项目（[pyproject.toml](pyproject.toml)）。DFC wheel 须从 Hailo Developer Zone 登录下载，放到 `artifacts/` 下，不随仓库分发。
 
-上板环境的搭建要点：
+上板环境由 [setup_board.sh](setup_board.sh) 搭建（见第 4 节），它处理了以下要点：
 
 - 驱动仓库 `hailort-drivers` v4.24.0 的 `make install_dkms` 按 hailort 主仓库的目录布局引用 `common/include`，在独立驱动仓库中须以 `COMMON_INCLUDE_DIRECTORY=<repo>/reference/hailort/common/include` 覆盖。
 - 驱动按 `hailo/hailo8_fw.bin` 加载固件。固件须在模块加载之前就位，否则 probe 以 `-2` 失败，须卸载后重新加载模块。
-- 在 Fedora 的 CMake 4 上编译 HailoRT 须加 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` 与 `-DCMAKE_INSTALL_LIBDIR=lib`；其自带 protobuf 装入 `lib64`，须在 `external/protobuf-install` 下建 `lib -> lib64` 链接。
+- 在 Fedora 的 CMake 4 上编译 HailoRT 须加 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` 与 `-DCMAKE_INSTALL_LIBDIR=lib`；其自带 protobuf 装入 `lib64`，须在 `hailort/external/protobuf-install` 下建 `lib -> lib64` 链接。
 
 ## 2. 编译流程
 
@@ -52,11 +52,96 @@ DFC 固定了 numpy 1.26.4 与 scipy 1.12.0，与仓库顶层环境冲突，因�
 - 量化后输出层 SNR 为 18.83 dB。`matmul2`（由 `Reshape_226` 转译，位于第 4 阶段的 attention）在优化阶段报告输入形状不符合预期，对精度的影响就不知道了。
 - 功耗为 HailoRT 读取的片上传感器值，整块 M.2 模组的功耗会更高，高多少就不知道了。
 
-## 4. 局限
+## 4. 复现
+
+以下命令均从仓库根目录执行。产物写入 `artifacts/`（已被 gitignore）。
+
+### 4.1 外部依赖
+
+| 依赖 | 版本 | 获取方式 | 用于 |
+| --- | --- | --- | --- |
+| Hailo Model Zoo | v2.20.0 | submodule `reference/hailo_model_zoo` | 模型脚本 `fastvit_sa12.alls` |
+| HailoRT | 4.24.0 | submodule `reference/hailort` | `hailortcli`、`libhailort` |
+| hailort-drivers | 4.24.0 | submodule `reference/hailort-drivers` | `hailo_pci` 驱动与 udev 规则 |
+| `fastvit_sa12` ONNX 与官方 HEF | Model Zoo v2.20.0 | `download.sh --with-hailo-fastvit-sa12`，ONNX 解压到 `artifacts/f/fastvit_sa12.onnx` | 编译输入；对照 |
+| Imagenette2-320 | fast.ai | `download.sh --with-imagenette`，解压到 `artifacts/imagenette2-320/` | 校准集 |
+| Hailo-8 固件 | 4.24.0 | `download.sh --with-hailo8-firmware`，校验 MD5 | 驱动加载 |
+| Dataflow Compiler wheel | 3.34.0 | 须登录 Hailo Developer Zone 手动下载，放到 `artifacts/` 下（见 [pyproject.toml](pyproject.toml)） | 编译 |
+
+`download.sh` 是 bash 脚本，在 macOS 与 Linux 上均可执行，两者命令不同之处按 `uname -s` 分支。它默认还会下载组件 d 的动捕数据（33.4 MB），并初始化 `reference/ai4animationpy` 后为其打补丁。
+
+### 4.2 编译主机
+
+要求：Linux x86-64，NVIDIA GPU（AdaRound 在 GPU 上运行），可用内存不少于 13 GB。
+
+```bash
+git submodule update --init reference/hailo_model_zoo
+./download.sh --with-hailo-fastvit-sa12 --with-imagenette
+cd src/components/f_inference_engine_trial_compile
+uv sync && source .venv/bin/activate
+
+# max 级别：约 2.2 h（AdaRound 约 99 min，编译约 33 min）。memlog.sh 记录进程会话的内存占用。
+setsid python trial_compile.py \
+    --onnx ../../../artifacts/f/fastvit_sa12.onnx \
+    --alls ../../../reference/hailo_model_zoo/hailo_model_zoo/cfg/alls/generic/fastvit_sa12.alls \
+    --calib-dir ../../../artifacts/imagenette2-320/train \
+    --out-dir ../../../artifacts/f/fastvit_sa12_max \
+    --performance > ../../../artifacts/f/fastvit_sa12_max.log 2>&1 &
+./memlog.sh $! > ../../../artifacts/f/fastvit_sa12_max.rss.log &
+wait
+
+# 默认级别：复用同一量化 HAR，只重跑编译阶段（约 80 s）。
+mkdir -p ../../../artifacts/f/fastvit_sa12_default
+ln -s ../fastvit_sa12_max/fastvit_sa12.quantized.har ../../../artifacts/f/fastvit_sa12_default/
+python trial_compile.py \
+    --onnx ../../../artifacts/f/fastvit_sa12.onnx \
+    --alls ../../../reference/hailo_model_zoo/hailo_model_zoo/cfg/alls/generic/fastvit_sa12.alls \
+    --calib-dir ../../../artifacts/imagenette2-320/train \
+    --out-dir ../../../artifacts/f/fastvit_sa12_default \
+    --from-stage compile
+
+# 第 3 节的估计 FPS、context 数，以及权重数据块的比对。
+python inspect_hef.py info ../../../artifacts/f/fastvit_sa12_max/fastvit_sa12.hef
+python inspect_hef.py info ../../../artifacts/HAILO-fastvit_sa12-hailo8-v2.20.0.hef
+python inspect_hef.py compare <同一量化 HAR 两次 max 级别编译所得的两份 HEF>
+```
+
+### 4.3 上板主机
+
+要求：Linux x86-64，Hailo-8 PCIe 模组，以及 `sudo dnf install dkms kernel-devel-$(uname -r) cmake gcc-c++ make git curl unzip`（Fedora 包名）。
+
+```bash
+git submodule update --init reference/hailort reference/hailort-drivers
+./download.sh --with-hailo-fastvit-sa12 --with-hailo8-firmware
+src/components/f_inference_engine_trial_compile/setup_board.sh
+```
+
+[setup_board.sh](setup_board.sh) 依次执行三步，每一步也可单独执行（`hailort`、`driver`、`verify`）：
+
+1. `hailort`：把 HailoRT 编译并安装到 `artifacts/f/hailort-4.24.0/`，不需要 root。
+2. `driver`：**以 sudo 执行**，会询问密码。依次完成以下操作：
+   - 以 DKMS 安装 `hailo_pci`（源码复制到 `/usr/src/hailo_pci-4.24.0/`）；
+   - 把固件安装为 `/lib/firmware/hailo/hailo8_fw.bin`；
+   - 安装 `/etc/udev/rules.d/51-hailo-udev.rules`（设备节点权限 0666）并重新加载 udev 规则；
+   - 卸载并重新加载 `hailo_pci`。
+3. `verify`：`hailortcli scan` 与 `fw-control identify`。
+
+把编译主机上的 HEF 复制到上板主机的同一相对路径后，执行 benchmark：
+
+```bash
+src/components/f_inference_engine_trial_compile/bench.sh \
+    artifacts/HAILO-fastvit_sa12-hailo8-v2.20.0.hef \
+    artifacts/f/fastvit_sa12_default/fastvit_sa12.hef \
+    artifacts/f/fastvit_sa12_max/fastvit_sa12.hef
+```
+
+[bench.sh](bench.sh) 对每块卡单独测一次，再以全部卡组成的 VDevice 测一次，每种模式 15 s，batch 1。结果写入 `artifacts/f/bench/`：每块卡生成 csv 与 log，全部卡只生成 log，原因是 `hailortcli` 在多设备时不支持 `--csv`。
+
+## 5. 局限
 
 - 量化后的分类准确率尚未测量。官方报告量化后 top-1 为 76.7%（浮点 79.8%）；我们的 HEF 用 Imagenette 校准，只能在其 10 类上评估，无法与官方数字直接对照。
 - `hailortcli benchmark` 输入随机数据，测得的吞吐与延迟不含主机端预处理。
-- 产物位于两台主机的 `artifacts/f/` 下（已被 gitignore），不在仓库中。
+- AdaRound 在 GPU 上是否逐位确定，我们没有测过；重新编译所得的量化参数与本文的 HEF 是否完全一致就不知道了。
 
 ## 参考
 

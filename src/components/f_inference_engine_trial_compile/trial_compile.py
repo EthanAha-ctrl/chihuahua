@@ -10,7 +10,7 @@ Run inside the DFC environment of this directory (source .venv/bin/activate):
         --onnx ../../../artifacts/f/fastvit_sa12.onnx \
         --alls ../../../reference/hailo_model_zoo/hailo_model_zoo/cfg/alls/generic/fastvit_sa12.alls \
         --calib-dir ../../../artifacts/imagenette2-320/train \
-        --out-dir ../../../artifacts/f/fastvit_sa12_official \
+        --out-dir ../../../artifacts/f/fastvit_sa12_max \
         --performance
 
 --performance mirrors `hailomz compile --performance` for a model that has only a generic model
