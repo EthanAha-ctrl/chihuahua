@@ -111,7 +111,7 @@ Q8B 到货前，实验在 Thundercomm RUBIK Pi 3（QCS6490）上进行。
 
 **素材。** 三种 1536×1536 的画面：Ubuntu 壁纸 `Monument_valley_by_orbitelambda.jpg`（4736×2656，色块风格的插画）的居中原生裁剪；同图居中裁出 2656×2656 后缩至 1536×1536，单位像素的细节较多；GStreamer 的 SMPTE 测试图，含一块随机噪声。前两者为平涂色块，比相机画面易于压缩，本节的帧大小因此是相机画面的下限参考。
 
-**方法。** GOP Size = 0，`Prepend SPS and PPS to IDR` = 1，每种设置编 3 帧，帧大小取三帧平均（含参数集）。码流取回 PC，由 `host/wrap_heic.py` 将第一帧不经重编码地封装为 HEIC（开销 329 B），以 ffmpeg 8.0 软件解码。PSNR-Y 的参考为源 PNG 按 BT.601、limited range 转出的亮度，与码流 VUI 所标的 `smpte170m`、`tv` 一致；滤镜为 `[0:v]format=gray[a];[1:v]scale=in_range=pc:out_range=tv:out_color_matrix=bt601,format=gray[b];[a][b]psnr`。封装后的图像与两张源图见 `results/cq_sweep/`，文件名中的 `photo` 指原生裁剪，`scaled` 指缩放。
+**方法。** GOP Size = 0，`Prepend SPS and PPS to IDR` = 1，每种设置编 3 帧，帧大小取三帧平均（含参数集）。码流取回 PC，由 `host/wrap_heic.py` 将第一帧不经重编码地封装为 HEIC（开销 329 B），以 ffmpeg 8.0 软件解码。PSNR-Y 的参考为源 PNG 按 BT.601、limited range 转出的亮度，与码流 VUI 所标的 `smpte170m`、`tv` 一致；滤镜为 `[0:v]format=gray[a];[1:v]scale=in_range=pc:out_range=tv:out_color_matrix=bt601,format=gray[b];[a][b]psnr`。两张源图见 `results/cq_sweep/`，`photo.png` 为原生裁剪，`scaled.png` 为缩放；封装后的 HEIC 图像不随仓库保存。
 
 | Constant Quality | 原生裁剪（B/帧） | 原生裁剪 PSNR-Y（dB） | 缩放（B/帧） | 缩放 PSNR-Y（dB） | SMPTE（B/帧） | 缩放，双目 60 fps 码率（Mbps） |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -221,7 +221,7 @@ src/components/n_hardware_heic_encoding/
     wrap_heic.py         在 PC 上将 HEVC 码流的第一帧不经重编码地封装为 HEIC
   results/
     stream_probe/        summary.md、summary.json、configs.tsv、env.txt
-    cq_sweep/            第 3.4 节的 27 个 HEIC 图像与 2 张源图
+    cq_sweep/            第 3.4 节的 2 张源图
 ```
 
 板上工作目录为 `~/component-n`，码流保留在 `~/component-n/stream_probe/streams/`，不取回主机。
