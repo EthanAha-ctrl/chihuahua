@@ -52,3 +52,6 @@
 [submodule "reference/hailo8-toolkit"]
 	path = reference/hailo8-toolkit
 	url = https://github.com/Kostovite/hailo8-toolkit.git
+[submodule "reference/hailort-drivers"]
+	path = reference/hailort-drivers
+	url = https://github.com/hailo-ai/hailort-drivers.git
