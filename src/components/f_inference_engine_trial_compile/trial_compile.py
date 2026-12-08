@@ -10,7 +10,13 @@ Run inside the DFC environment of this directory (source .venv/bin/activate):
         --onnx ../../../artifacts/f/fastvit_sa12.onnx \
         --alls ../../../reference/hailo_model_zoo/hailo_model_zoo/cfg/alls/generic/fastvit_sa12.alls \
         --calib-dir ../../../artifacts/imagenette2-320/train \
-        --out-dir ../../../artifacts/f/fastvit_sa12_official
+        --out-dir ../../../artifacts/f/fastvit_sa12_official \
+        --performance
+
+--performance mirrors `hailomz compile --performance` for a model that has only a generic model
+script: it appends `performance_param(compiler_optimization_level=max)` before compiling. Without it
+the fastvit_sa12 HEF is estimated at 273.6 FPS; with it at 1114.5 FPS, equal to the Model Zoo HEF,
+at the cost of a compile of about 30 minutes instead of about 80 seconds.
 """
 
 from __future__ import annotations
@@ -28,6 +34,9 @@ STAGES = ("parse", "optimize", "compile")
 # Hailo Model Zoo `fastvit` preprocessing: aspect-preserving bicubic resize of the shorter side to
 # floor(side / 0.9), then a central crop. Normalization is done on-chip by the model script.
 CROP_FRACTION = 0.9
+# Appended by hailo_model_zoo.core.main_utils.compile_model when --performance is given and the
+# model script is a generic one (Hailo Model Zoo v2.20.0).
+PERFORMANCE_SCRIPT = "performance_param(compiler_optimization_level=max)"
 
 
 def load_calibration_set(calib_dir: Path, count: int, side: int, seed: int) -> np.ndarray:
@@ -61,6 +70,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--from-stage", choices=STAGES, default="parse")
     parser.add_argument("--to-stage", choices=STAGES, default="compile")
+    parser.add_argument("--performance", action="store_true",
+                        help=f"compile with `{PERFORMANCE_SCRIPT}`, as `hailomz compile --performance` does")
     args = parser.parse_args()
 
     first, last = STAGES.index(args.from_stage), STAGES.index(args.to_stage)
@@ -101,6 +112,8 @@ def main() -> None:
     if last == 2:
         start = time.time()
         runner = ClientRunner(har=str(quantized_har), hw_arch=args.hw_arch)
+        if args.performance:
+            runner.load_model_script(PERFORMANCE_SCRIPT, append=True)
         hef = runner.compile()
         hef_path.write_bytes(hef)
         runner.save_har(str(compiled_har))
