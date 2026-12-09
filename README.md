@@ -201,10 +201,9 @@ AI models and processing tasks on the Radxa Dragon Q8B (Snapdragon 8cx Gen 3: fo
 
 | # | 模型或任务 | 算力单元 | 负载规格 | 现有依据 |
 | --- | --- | --- | --- | --- |
-| 1 | 魔改 FastViT 的 CNN 部分（stage 1–3） | 两块 Hailo-8 | 输入 384×384×6（当前帧与 1 帧历史按通道拼接），2 相机 × 2 视野，60 fps，即每秒 240 幅；输出 24×24×256 | 组件 f：原版 `fastvit_sa12` 全模型在 224×224 下单卡 1113 FPS、双卡 2226 FPS；384×384、6 通道输入与截断模型未测 |
-| 2 | 魔改 FastViT 的 attention 部分（stage 4，不下采样） | Hexagon HTP | 24×24 = 576 token，dim 512，每秒 240 幅，约 1.0 × 10¹² 次乘加每秒 | 无实测；估算值为 QCS6490 HTP 吞吐的 2.3–5 倍 |
-| 3 | 语言模型，230M、270M、500M 三个候选 | Hexagon HTP | 每块 128 token 的 prefill 为 64–101 ms | 组件 o1（在 QCS6490 上测得） |
-| 4 | Moonshine 音频模型 | 单个 Cortex-A78 核，fp32 | 16 kHz 波形，输出 50 Hz、320 维 | 另一台工作站上的实测结论，记录未入库 |
-| 5 | 运动控制小脑 MLP | 单个 Cortex-X1 核，fp32 | 4 层、hidden 128，约 4 万次乘加 | 估算：每次 10–20 µs |
-| 6 | 电子防抖（EIS） | Adreno GPU | 未定 | 无 |
-| 7 | HEIC 编码 | 硬件视频编码器 | 每帧一幅 intra-only HEVC | 组件 n |
+| 1 | 图像 embedding 骨干，候选为魔改的 `regnetx_1.6gf` 与 `fastvit_s12`（去掉分类头，stage 4 步长改为 1） | 两块 Hailo-8 | 输入 384×384×6（当前帧与 1 帧历史按通道拼接），2 相机 × 2 视野，60 fps，即每秒 240 幅；输出 24×24 的 token 网格，dim 分别为 912 与 512 | Hailo Model Zoo v2.20.0：原版 `regnetx_1.6gf` 在 224×224 下单卡 2551 FPS；`fastvit_s12` 不在其中；两个魔改模型均未编译 |
+| 2 | 语言模型，230M、270M、500M 三个候选 | Hexagon HTP | 每块 128 token 的 prefill 为 64–101 ms | 组件 o1（在 QCS6490 上测得） |
+| 3 | Moonshine 音频模型 | 单个 Cortex-A78 核，fp32 | 16 kHz 波形，输出 50 Hz、320 维 | 另一台工作站上的实测结论，记录未入库 |
+| 4 | 运动控制小脑 MLP | 单个 Cortex-X1 核，fp32 | 4 层、hidden 128，约 4 万次乘加 | 估算：每次 10–20 µs |
+| 5 | 电子防抖（EIS） | Adreno GPU | 未定 | 无 |
+| 6 | HEIC 编码 | 硬件视频编码器 | 每帧一幅 intra-only HEVC | 组件 n |
