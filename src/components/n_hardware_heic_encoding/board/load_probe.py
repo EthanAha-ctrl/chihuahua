@@ -3,7 +3,7 @@
 Usage: python3 load_probe.py OUT_DIR
 
 The two sessions stand for the two eyes; a single 3072x1536 session at 60 fps is rejected by the
-firmware of the QCS6490 (README section 3.5). One NV12 frame is prepared and repeated by GStreamer
+firmware of the QCS6490 (README section 3.3). One NV12 frame is prepared and repeated by GStreamer
 `imagefreeze`, which hands the same buffer downstream with 60 fps timestamps and costs no CPU per frame. Every picture is an IDR
 picture (Video GOP Size = 0), so a repeated frame costs the encoder as much as a new one. A paced case
 runs in real time (`sync=true` on the sink); an unpaced case runs as fast as the encoder accepts
@@ -14,7 +14,7 @@ A case without the encoder measures the cost of the frame source alone.
 Writes OUT_DIR/summary.json, OUT_DIR/summary.md and OUT_DIR/env.txt. A case whose pipeline fails stops
 there and is recorded as failed, with the pipeline error and the msm_vidc lines of the kernel log of
 that interval. A failed encoder session stays in the driver's instance table until the iris_vpu
-module is reloaded (README section 3.5). Needs GStreamer, python3 with PIL, and `sudo -n dmesg`.
+module is reloaded (README section 3.3). Needs GStreamer, python3 with PIL, and `sudo -n dmesg`.
 """
 
 from __future__ import annotations

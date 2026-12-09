@@ -1,4 +1,4 @@
-"""Run the stream probe of README section 3.2 on the board and fetch its results.
+"""Run the stream probe of README section 6 on the board and fetch its results.
 
 Usage (from the repository root, PowerShell or a POSIX shell):
 

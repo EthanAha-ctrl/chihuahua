@@ -1,7 +1,5 @@
 # o3：Moonshine Streaming Tiny 音频编码器在 Hexagon v68 HTP 上的部署设计
 
-## 摘要
-
 本文给出在 Thundercomm RUBIK Pi 3（Qualcomm QCS6490，Hexagon v68 HTP）上部署 `moonshine-ai/moonshine-streaming-tiny` 的顶层设计。该模型以 16 kHz 原始波形为输入，前端与编码器共 9.46M 参数，输出 50 Hz、320 维的特征。设计的硬约束为全图运行于 HTP：自 int16 PCM 起的分帧、逐帧 CMVN、asinh 压缩、因果卷积与六层滑动窗口注意力均不得落到 CPU。v68 对该模型施加两项主要限制：QNN 无 Asinh 算子，须作代数分解；无 16×16 MatMul，注意力的 K 与 V 须取 8-bit。编码器建立两种静态图：固定时长的 E-fix 与每步 320 ms、带状态的 E-stream。测量对象为每步的 HTP 执行时间、实时率、CPU 占用，以及量化特征与浮点特征的一致性。本组件处于设计阶段，尚无实测结果；第 8 节所列事项待定。Whisper 已不在考虑之列。
 
 ## 1. 范围与定位

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Short hardware HEVC encodes on the msm_vidc encoder, one per control configuration, followed by a
-# scan of parameter-set placement, picture types and slice counts (README section 3.2).
+# scan of parameter-set placement, picture types and slice counts (README section 6).
 #
 # Usage: bash stream_probe.sh OUT_DIR
 #

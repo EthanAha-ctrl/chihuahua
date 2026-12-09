@@ -126,3 +126,8 @@ src/components/f_inference_engine_trial_compile/bench.sh \
 2. [hailo-ai/hailort](https://github.com/hailo-ai/hailort) v4.24.0。
 3. [hailo-ai/hailort-drivers](https://github.com/hailo-ai/hailort-drivers) v4.24.0，`linux/pcie/Makefile`、`common/pcie_common.c`。
 4. P. K. A. Vasu, J. Gabriel, J. Zhu, O. Tuzel, A. Ranjan. FastViT: A Fast Hybrid Vision Transformer using Structural Reparameterization. ICCV 2023. arXiv:2303.14189.
+
+## TODO:
+
+1. 测试full loaded context 情况下的 single frame latency. 主要包含 图片传pcie, inference 和 pcie write back.
+2. enable 1536x1536, 768x768, 384x384 分辨率下的latency. 然后来rgb888 和 rb88 (没有green channel) 的performance. 看收益多不多. 这个需要改动模型. 这一步我们不关注accuracy.
