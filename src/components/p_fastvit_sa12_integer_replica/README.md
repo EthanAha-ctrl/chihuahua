@@ -160,6 +160,27 @@ $PY ../f_inference_engine_trial_compile/trial_compile.py --onnx $A/f/fastvit_sa1
 $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/fastvit_sa12.hef --control $A/f/fastvit_sa12_performance/fastvit_sa12.hef
 ```
 
+## 5. TODO
+
+图像 embedding 的骨干已由 `fastvit_sa12` 改为两个候选：魔改的 `regnetx_1.6gf` 与 `fastvit_s12`。二者均去掉分类头，输入改为 384×384×6（当前帧与 1 帧历史按通道拼接），stage 4 的步长改为 1，输出 24×24 的 token 网格，dim 分别为 912 与 512，整个骨干留在两块 Hailo-8 上。以下事项按顺序排列。
+
+1. **评估两个魔改骨干在 Hailo-8 上的性能与 context 数。** 判据为每拍 16.7 ms 内两块卡各完成 2 幅，即每卡每秒 120 幅。
+
+   | 步骤 | 内容 | 产出 |
+   | --- | --- | --- |
+   | 1 | 在 PyTorch 中魔改两个模型：去分类头，输入 6 通道，stage 4 步长改为 1，导出 384×384 的 ONNX | 两个 ONNX；stage 4 是否加膨胀率 2 各出一版 |
+   | 2 | 用组件 f 的脚本经 DFC 编译 | context 数、HEF 中的估计 FPS |
+   | 3 | 在两块 Hailo-8 上实测 | 每卡每拍 2 幅时的吞吐与单帧时延，含 PCIe 往返 |
+   | 4 | 量化质量 | 片上 token 相对浮点 token 的余弦相似度或信噪比 |
+
+   去掉分类头之后没有 top-1 可算，量化质量直接在 token 上比较；校准集应换成接近机体相机画面的图像，Imagenette 只作临时替代。时延比吞吐更关键：编译结果若为多 context，每次推理都要切换 context，吞吐再高也不满足单拍的时延判据。
+
+2. **图像 token 的消费者。** 每拍 4 路 × 576 个 token 由哪个模型读取尚未定义。语言模型每块 128 token 的 prefill 为 64–101 ms（组件 o1），接不住 60 fps 的全部 token，需要一个融合或压缩环节，或者这些 token 直接进入策略一侧。
+
+3. **本组件转向选定的骨干。** 第 1 项选出模型之后进行。若选 `fastvit_s12`，前三个阶段与 `fastvit_sa12` 结构相同，RepMixer 的算子语义可沿用，stage 4 须重新截取与验证；若选 `regnetx_1.6gf`，算子只有分组卷积与 ReLU，截取与验证从头进行。
+
+4. **组件 o1 的余项。** Qwen2.5-0.5B 的自建路径，三个语言模型的自建 decode 图与端到端运行。它与第 1 项互不依赖，可以并行。
+
 ## 参考
 
 1. [Deploying an externally QAT-trained ONNX Q/DQ model on Hailo-8](https://community.hailo.ai/t/deploying-an-externally-qat-trained-onnx-q-dq-model-on-hailo-8/19782)，Hailo Community。
