@@ -35,21 +35,7 @@ from pathlib import Path
 import numpy as np
 
 import capture
-
-
-def writable(keys) -> list[str]:
-    """Kernel and bias keys of the layers built around a ConvStrippedOp named conv_op (conv, depthwise, dense,
-    conv&add, batch_norm, normalization). Other layers (avgpool, softmax parts, elementwise) keep their parameters:
-    their biases are constrained (e.g. avgpool requires a scalar native bias) and are not written."""
-    keys = set(keys)
-    out = []
-    for key in sorted(keys):
-        name, kind = key.split("|")
-        layer, op = name.rsplit("/", 1)
-        if f"{layer}/conv_op|kernel" in keys and ((op, kind) == ("conv_op", "kernel") or
-                                                   (op, kind) == ("bias_add_op", "bias")):
-            out.append(key)
-    return out
+from intops import writable
 
 
 def perturbed_targets(params, fraction: float, seed: int) -> dict[str, np.ndarray]:
