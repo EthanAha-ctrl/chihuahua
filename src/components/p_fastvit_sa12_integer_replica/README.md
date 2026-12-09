@@ -6,7 +6,7 @@
 
 Hailo Dataflow Compiler（DFC）的常规流程接收浮点 ONNX 与校准集，自行确定各层的 scale、zero point，并做 bias 校正与微调，最后生成 HEF。Hailo 员工在社区论坛表示外部量化不受支持，预量化模型会被重新量化 [1, 2]。
 
-本组件绕开重新量化的方法是 HAR 写回再编译：用 DFC 私有接口把整数 kernel 与 bias 写入量化后的 HAR（`ParamsKinds.TRANSLATED`），再 `compile()`。写回沿用 DFC 3.34 自带的 acceleras 源码中 `set_keras_model` 的内部路径。HAR 一级的可行性由 §4.2 证实：原样写回后全部参数逐位相同，扰动写回后目标参数逐位等于目标。该接口是私有 API，官方不背书；DFC 导出时会偏移部分 bias，需迭代补偿（§4.1）。
+本组件绕开重新量化的方法是 HAR 写回再编译：用 DFC 私有接口把整数 kernel 与 bias 写入量化后的 HAR（`ParamsKinds.TRANSLATED`），再 `compile()`。写回沿用 DFC 3.34 自带的 acceleras 源码中 `set_keras_model` 的内部路径。HAR 一级的可行性由 §4.2 证实：原样写回后全部参数逐位相同，扰动写回后目标参数逐位等于目标；原样写回的 HAR 编译出的 HEF，权重数据块与原 HEF 逐字节相同（§4.3）。该接口是私有 API，官方不背书；DFC 导出时会偏移部分 bias，需迭代补偿（§4.1）。
 
 整数参照为 DFC 3.34 自带的位精确仿真器（acceleras 的 `InferenceContext.SDK_BIT_EXACT`，以下记作 HSim）。
 
@@ -87,6 +87,34 @@ HSim 读取的是 `TRANSLATED` 的 `<layer>/bias:0`。对 71 层中的 59 层，
 | 扰动写回（seed 5） | 2% 的 kernel 与 bias 整数移动 $\pm1$（kernel 以 $2^{wps}$ 为单位且不出 int8），共 231241 个 | 142 个目标数组逐位等于目标，其余不变 | 最大变化 13.82 | 通过 |
 
 扰动试验说明写回路径能精确落下任意整数参数，且复刻在参数改变后仍与 HSim 逐位一致。
+
+### 4.3 编译后的 HEF
+
+原样写回所得的 HAR 以组件 f 的 `trial_compile.py --from-stage compile --performance` 编译（1949 s），所得 HEF 由 [compare_hef.py](compare_hef.py) 与未经写回的 HAR 编译出的 HEF 比较。HEF 由 44 字节头、protobuf 与其后的数据块组成，权重位于数据块。对照组为同一份未写回 HAR 的第二次编译。
+
+| 部分 | 原样写回 对 未写回 | 对照：未写回的两次编译 |
+| --- | --- | --- |
+| 数据块（9331640 字节） | 逐字节相同 | 逐字节相同 |
+| protobuf `network_groups` 等字段 | 相同 | 相同 |
+| protobuf `header` | 仅时间戳不同 | 仅时间戳不同 |
+| protobuf `mapping`，各层记录的 49 号字段 | 取值不同 | 取值不同 |
+| protobuf `mapping`，若干重复字段 | 取值相同，次序不同 | 取值相同，次序不同 |
+| protobuf `mapping`，一个 fixed32 值 | 不同 | 不同 |
+
+`mapping` 中出现差异的字段路径在两列完全一致，即这些差异在未写回 HAR 的两次编译之间同样出现，属于编译过程的逐次变化；原样写回没有引入对照组之外的差异。49 号字段的取值形如内存地址，其含义就不知道了。
+
+复现（在 Fedora 上，于本目录执行，`A=../../../artifacts`；`$A/f/` 下的 HAR 与两份 HEF 为组件 f 的产物）：
+
+```bash
+PY=../f_inference_engine_trial_compile/.venv/bin/python
+$PY capture.py --har $A/f/fastvit_sa12_official/fastvit_sa12.quantized.har --images-dir $A/imagenette2-320/val --count 2 --batch 2 --out $A/p/capture_val2
+$PY verify.py --capture $A/p/capture_val2
+$PY writeback.py --har $A/f/fastvit_sa12_official/fastvit_sa12.quantized.har --source-capture $A/p/capture_val2 --targets $A/p/capture_val2/params.npz --out-har $A/p/identity/fastvit_sa12.quantized.har
+$PY writeback.py --har $A/f/fastvit_sa12_official/fastvit_sa12.quantized.har --source-capture $A/p/capture_val2 --perturb 0.02 --seed 5 --out-har $A/p/perturb002/fastvit_sa12.quantized.har
+$PY verify.py --capture $A/p/perturb002/capture --checks T1 T2 T3
+$PY ../f_inference_engine_trial_compile/trial_compile.py --onnx $A/f/fastvit_sa12.onnx --alls ../../../reference/hailo_model_zoo/hailo_model_zoo/cfg/alls/generic/fastvit_sa12.alls --calib-dir $A/imagenette2-320 --out-dir $A/p/identity --from-stage compile --performance
+$PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/fastvit_sa12.hef --control $A/f/fastvit_sa12_performance/fastvit_sa12.hef
+```
 
 ## 参考
 
