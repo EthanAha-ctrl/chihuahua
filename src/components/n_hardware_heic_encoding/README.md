@@ -5,11 +5,12 @@
 Q8B 到货前，实验在 Thundercomm RUBIK Pi 3（QCS6490）上进行。
 
 - 全帧内可行。 QCS6490 板上的 downstream msm_vidc 驱动以 `Video GOP Size` = 0 使每帧均为 IDR；`Prepend SPS and PPS to IDR` = 1 时每帧前带 VPS、SPS、PPS，每帧可独立解码（`results/stream_probe/summary.md`）。
-- 恒定质量可设，但不能把帧压到链路预算。 恒定质量（CQ）码率模式与取值 [1, 100] 的 `Constant Quality` 控件被固件接受。1536×1536 的全帧内帧在 `Constant Quality` = 1 时为 9.4 至 19.0 KB（平涂插画素材），为链路预算下每帧字节数的 9 至 71 倍（第 3.2 节）。
+- 恒定质量可设。 恒定质量（CQ）码率模式与取值 [1, 100] 的 `Constant Quality` 控件被固件接受。1536×1536 的全帧内帧在 `Constant Quality` = 1 时为 9.4 至 19.0 KB（平涂插画素材）。码率预算取 10 Mbps：双目 30 fps 下每帧可用 20 833 B，上述帧大小为其 0.45 至 0.91 倍；双目 60 fps 下为 0.91 至 1.82 倍（第 3.2、4.1 节）。
+- 左眼 I 帧、右眼 P 帧的备选结构。 把一对双目帧编为一个 I 帧与一个 P 帧，在 30 对/s、均匀视差不超过 128 px 时每对比全帧内少 30% 至 31%；右眼帧不再是独立的 HEIC 图像（第 3.5 节）。
 - 吞吐: 宏块率相同的两路 1536×1536@60 并发会话以每路 55 至 58 fps 运行，CPU 负载约为 0.4 核（第 3.4 节）。
-- 目标平台的驱动未定。 mainline 内核中，SC8280XP 的节点经回退兼容串 `qcom,sm8250-venus` 匹配：启用 `CONFIG_VIDEO_QCOM_IRIS` 时由 iris 接管，其编码器能力表把码率模式限定为 VBR 与 CBR；未启用时由 Venus 接管，Venus 实现了 CQ（第 3.5 节）。
+- 目标平台的驱动未定。 mainline 内核中，SC8280XP 的节点经回退兼容串 `qcom,sm8250-venus` 匹配：启用 `CONFIG_VIDEO_QCOM_IRIS` 时由 iris 接管，其编码器能力表把码率模式限定为 VBR 与 CBR；未启用时由 Venus 接管，Venus 实现了 CQ（第 3.6 节）。
 
-本文档的状态：第 3.2 至 3.4 节为实验平台上的实测，其输入均为 1536×1536 的 NV12，经 GStreamer 的 `v4l2h265enc` 送入编码器，档次为驱动默认值。逐帧时延、`LOWLATENCY_MODE`、Main Still Picture 档次与相机画面尚未测，见第 5 节。
+本文档的状态：第 3.2 至 3.5 节为实验平台上的实测，其输入均为 1536×1536 的 NV12，经 GStreamer 的 `v4l2h265enc` 送入编码器，档次为驱动默认值。逐帧时延、`LOWLATENCY_MODE`、Main Still Picture 档次与相机画面尚未测，见第 5 节。
 
 ## 1. 范围与定位
 
@@ -31,7 +32,7 @@ Q8B 到货前，实验在 Thundercomm RUBIK Pi 3（QCS6490）上进行。
 | SoC   | QCS6490（设备树 `qcom,sc7280`）                                                                          | SC8280XP                                                                                                  |
 | 视频 IP | VPU20，单 pipe（固件 `vpu20_p1`）                                                                         | VPU20，4 pipe（mainline 固件名 `vpu20_p4`）                                                                     |
 | 系统    | Ubuntu 24.04.5，内核 6.8.0-1084-qcom                                                                   | 未定                                                                                                        |
-| 视频驱动  | downstream msm_vidc，模块 `iris_vpu`，由 `linux-modules-6.8.0-1084-qcom` 提供（`kernel/ubuntu/qcom/video/`） | 若用 mainline 内核则为 iris 或 Venus，见 3.5 节                                                                     |
+| 视频驱动  | downstream msm_vidc，模块 `iris_vpu`，由 `linux-modules-6.8.0-1084-qcom` 提供（`kernel/ubuntu/qcom/video/`） | 若用 mainline 内核则为 iris 或 Venus，见 3.6 节                                                                     |
 | 视频节点  | 设备树 `video-codec@aa00000`，`qcom,qcm6490-iris-vpu`                                                   | `sc8280xp.dtsi` 中 `video-codec@aa00000`，`"qcom,sc8280xp-iris", "qcom,sm8250-venus"`，`status = "disabled"` |
 | 固件    | video-firmware 2.4.2（构建于 2024-11-12）                                                                | —                                                                                                         |
 | 访问    | `ssh ubuntu@q6490`                                                                                  | —                                                                                                         |
@@ -110,7 +111,33 @@ GOP Size = 0，`Prepend SPS and PPS to IDR` = 1，`Constant Quality` 取控件�
 
 第一行依据的是硬件编码器的一般架构，实测支持的只是 CPU 侧开销的量级。素材为重复的平涂插画帧，相机画面的帧更大，码流读出的开销随之上升。CPU 时间随 DVFS 的工作频率变化。
 
-### 3.5 目标平台：mainline 内核
+### 3.5 双目帧对的 I/P 编码
+
+作为降低码率的备选，把一对双目帧编为一个 I 帧（左眼）与一个 P 帧（右眼），以视间预测代替右眼的帧内编码。
+
+**方法。** 单路会话，1536×1536、声明帧率 60 fps，按左、右、左、右的顺序送帧，每秒 30 对；`Video GOP Size` = 1，`Constant Quality` = 1，`Prepend SPS and PPS to IDR` = 1。msm_vidc 中 `Video GOP Size` 为相邻两个 I 帧之间的 P 帧数，取 1 时 I 帧与 P 帧交替（`results/stream_probe/summary.md`），帧型序列因此为 I P I P，右眼的 P 帧参考同一对中左眼的 I 帧，帧对之间没有依赖。左眼帧为第 3.2 节的壁纸缩放至高 1728 后的一个 1536×1536 窗口，右眼帧为同一窗口水平平移一个均匀视差；相邻帧对的窗口横移 8 px、纵移 2 px。每种视差编 30 对，帧大小含参数集；对照为同一组帧的全帧内编码（GOP Size = 0）。测量由 `board/stereo_probe.py` 实现，于 2026-12-08 进行，其时板上内核已更新为 6.8.0-1089-qcom，下表即其生成的 `summary.md`。
+
+| 帧型（左眼 / 右眼） | 视差（px） | 左眼帧均值（B） | 右眼帧均值（B） | 右眼 / 左眼 | 每对（B） | 双目码率（Mbps） | 墙钟时间（s） |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| I / P | 0 | 21 192 | 4 285 | 0.20 | 25 478 | 6.11 | 1.28 |
+| I / P | 8 | 21 192 | 4 489 | 0.21 | 25 681 | 6.16 | 1.35 |
+| I / P | 32 | 21 192 | 4 562 | 0.22 | 25 754 | 6.18 | 1.27 |
+| I / P | 64 | 21 192 | 4 628 | 0.22 | 25 820 | 6.20 | 1.34 |
+| I / P | 128 | 21 192 | 4 959 | 0.23 | 26 151 | 6.28 | 1.29 |
+| I / P | 256 | 21 192 | 14 460 | 0.68 | 35 652 | 8.56 | 1.27 |
+| I / I | 8 | 18 563 | 18 616 | 1.00 | 37 179 | 8.92 | 1.33 |
+
+双目码率按每秒 30 对计。墙钟时间为 60 帧的用时，含管线启动。
+
+1. **该结构可行。** 7 种情形均完成，固件未拒绝，帧型序列与预期一致。60 帧用时 1.27 至 1.35 s，标称为 1.00 s。
+2. **视差不超过 128 px 时，右眼帧为左眼帧的 0.20 至 0.23 倍。** 每对 25 478 至 26 151 B，比全帧内的 37 179 B 少 30% 至 31%；双目码率由 8.92 Mbps 降至 6.11 至 6.28 Mbps。
+3. **运动搜索的水平范围位于 128 与 256 px 之间。** 视差为 256 px 时右眼帧增至 14 460 B，为左眼帧的 0.68 倍，每对只比全帧内少 4%。
+4. **P 帧存在约 4.3 KB 的下限。** 视差为 0、左右两帧完全相同时，P 帧仍为 4 285 B。该结构的收益因此以约 31% 为限。
+5. **I 帧比全帧内时大 14%。** 同一组左眼帧在 I/P 结构下为 21 192 B，在全帧内时为 18 563 B；固件在有 P 帧时为何给 I 帧更多比特，就不知道了。
+
+该结构下每一对可以独立解码，丢失 I 帧只影响当前一对，时间方向上没有依赖，并且只占用一路会话。右眼的 P 帧不能独立解码，也不能封装为独立的 HEIC 图像；采用该结构即改变第 1 节所引的定义，即每一帧均为全帧内的 HEVC 帧。均匀视差是最有利的情形：真实双目的视差随深度变化，有遮挡，两个传感器的噪声与曝光彼此独立，真实画面下的 P 帧大小就不知道了。右眼帧的 PSNR 未测。
+
+### 3.6 目标平台：mainline 内核
 
 查证对象为 torvalds/linux master，于 2026-12-07 读取；`venus/core.c` 与 `iris_probe.c` 的设备匹配表于 2026-12-08 重新读取。
 
@@ -141,20 +168,24 @@ SM8350 与 SC8280XP 的 iris 支持另有补丁系列 "media: iris: introduce SM
 
 ### 4.1 码率预算与全帧内帧大小
 
-设链路码率为 R，摄像头数为 N_cam = 2，帧率为 f = 60 fps，单帧分辨率为 W × H = 1520 × 1520（编码后为 1536 × 1536，bpp 相差约 2%）。每帧平均可用的比特数为
+设链路码率为 R，摄像头数为 N_cam = 2，帧率为 f，单帧分辨率为 W × H = 1520 × 1520（编码后为 1536 × 1536，bpp 相差约 2%）。每帧平均可用的比特数为
 
   b = R / (N_cam · f)，  bpp = b / (W · H)。
 
-| 预算来源 | R | b | 每帧字节 | bpp |
-| --- | --- | --- | --- | --- |
-| `video_transmission/lists.md` | 256 kbps | 2133 bit | 267 B | 9.2×10⁻⁴ |
-| `dataflow.canvas` 箭头标注（占位值） | 1 Mbps | 8333 bit | 1042 B | 3.6×10⁻³ |
+码率预算取 R = 10 Mbps，对应双目 1536×1536、30 fps 的工作点，于 2026-12-08 确定。下表同时列出 f = 60 fps 的情形。`video_transmission/lists.md` 的 256 kbps 与 `dataflow.canvas` 箭头标注的 1 Mbps（占位值）尚未随之更新。
 
-第 3.2 节的实测给出全帧内帧大小的下限参考。平涂插画素材在 `Constant Quality` = 1 时为 9 447 至 18 966 B，即 0.032 至 0.064 bpp。`Constant Quality` = 1 的帧大小为上表两种预算下每帧字节数的 9 至 18 倍（1 Mbps）与 35 至 71 倍（256 kbps）。1 是该控件的最小值（第 3.1 节），所以 CQ 模式下帧大小无法靠该控件降到预算之内；相机画面含传感器噪声，帧只会更大。此外，CQ 模式不约束码率，帧大小随画面内容变化，而链路给出的是固定的字节数。
+| R | f | b | 每帧字节 | bpp |
+| --- | --- | --- | --- | --- |
+| 10 Mbps | 30 fps | 166 667 bit | 20 833 B | 7.2×10⁻² |
+| 10 Mbps | 60 fps | 83 333 bit | 10 417 B | 3.6×10⁻² |
+
+第 3.2 节的实测给出全帧内帧大小的下限参考。平涂插画素材在 `Constant Quality` = 1 时为 9 447 至 18 966 B，即 0.032 至 0.064 bpp，在 30 fps 下为每帧预算的 0.45 至 0.91 倍，在 60 fps 下为 0.91 至 1.82 倍。1 是该控件的最小值（第 3.1 节），CQ 模式下帧大小无法靠该控件再降；相机画面含传感器噪声，帧只会更大，所以 30 fps 下的余量有限，60 fps 下全帧内编码超出预算。此外，CQ 模式不约束码率，帧大小随画面内容变化，而链路给出的是固定的字节数。
+
+按帧对计，30 对/s 下每对的预算为 41 667 B。第 3.5 节测得全帧内为每对 37 179 B，左眼 I 帧、右眼 P 帧的结构在均匀视差不超过 128 px 时为 25 478 至 26 151 B。
 
 ### 4.2 吞吐
 
-双目输入的像素率为 2 · 1520² · 60 ≈ 277.2 Mpix/s，按 1536 对齐后约 283.1 Mpix/s，即 1 105 920 MB/s。实验平台上，两路 1536×1536@60 的并发会话以每路 55 至 58 fps 运行（第 3.4 节），单路 2048×2048@60（983 040 MB/s）完成 3 帧，单路 3072×1536@60 与 3840×2160@60 被固件拒绝（第 3.3 节）。实验平台因此以两路会话承载双目输入，不能以单路拼接帧承载。逐帧的出帧间隔是否稳定尚未测。SC8280XP 有 4 条 pipe，单路拼接帧须在 Q8B 上测定。
+双目输入的像素率为 2 · 1520² · 60 ≈ 277.2 Mpix/s，按 1536 对齐后约 283.1 Mpix/s，即 1 105 920 MB/s。实验平台上，两路 1536×1536@60 的并发会话以每路 55 至 58 fps 运行（第 3.4 节），单路 2048×2048@60（983 040 MB/s）完成 3 帧，单路 3072×1536@60 与 3840×2160@60 被固件拒绝（第 3.3 节）。实验平台因此以两路会话承载双目输入，不能以单路拼接帧承载。逐帧的出帧间隔是否稳定尚未测。SC8280XP 有 4 条 pipe，单路拼接帧须在 Q8B 上测定。10 Mbps 预算对应的工作点为双目 30 fps，像素率减半；第 3.5 节以单路 1536×1536@60 的会话交替送入左、右眼帧，即以一路会话承载双目 30 fps。
 
 ### 4.3 结果的可迁移性
 
@@ -162,7 +193,7 @@ SM8350 与 SC8280XP 的 iris 支持另有补丁系列 "media: iris: introduce SM
 | -------------------------- | --------------------------- | ----------------- |
 | V4L2 控件语义、码流结构、质量参数与帧大小的关系 | 大体可以，前提是 Q8B 的内核也用 msm_vidc | 同属 VPU20，HFI 接口同代 |
 | 吞吐与单帧时延                    | 不可                          | pipe 数为 1 与 4     |
-| mainline 路径                | 不可                          | 3.5 节             |
+| mainline 路径                | 不可                          | 3.6 节             |
 
 ## 5. 实验设计与完成情况
 
@@ -172,6 +203,7 @@ SM8350 与 SC8280XP 的 iris 支持另有补丁系列 "media: iris: introduce SM
 | S2 | 码流合规 | 每帧均为 `IDR_W_RADL`，每帧前带 VPS/SPS/PPS；经 `host/wrap_heic.py` 封装后 PC 端 ffmpeg 8.0 可解码（`results/stream_probe/summary.md`） | libde265 解码 |
 | S3 | 时延与吞吐 | 两路并发 60 fps 的平均帧率与 CPU 负载（第 3.4 节） | `LOWLATENCY_MODE` 开与关；每帧从 OUTPUT `QBUF` 到 CAPTURE `DQBUF` 的时延（`CLOCK_MONOTONIC`，p50 与 p99）；最大帧率 |
 | S4 | 质量与帧大小 | `Constant Quality` = 1 时的每帧字节数，素材为平涂插画与 SMPTE 测试图（第 3.2 节） | 相机画面或公开测试序列；PSNR 与 SSIM |
+| S5 | 双目帧对的 I/P 编码 | 均匀视差 0 至 256 px 下的左、右眼帧大小，对照为全帧内（第 3.5 节） | 真实双目画面；右眼帧的 PSNR；运动搜索范围的确切值 |
 
 S1 不再尝试单路 3072×1536：该规格已知被固件拒绝（第 3.3 节）。S4 的素材优先取 IMX477 的实拍样片，其次为公开测试序列。
 
@@ -179,7 +211,7 @@ S1 不再尝试单路 3072×1536：该规格已知被固件拒绝（第 3.3 节�
 
 ## 6. 目录结构与使用方法
 
-沿用组件 o 的 `board/`、`host/`、`results/` 划分。已实现的为码流探测与第 3.4 节的负载测量。码流探测以 8 组控件配置各编 12 帧 1536×1536 的 SMPTE 测试图，解析参数集的位置与帧型，结果为：`Video GOP Size` = 0 时每帧均为 IDR，`Prepend SPS and PPS to IDR` = 1 时每个 IDR 前依次带 VPS、SPS、PPS；第 5 节实验的程序待设计批准后实现。
+沿用组件 o 的 `board/`、`host/`、`results/` 划分。已实现的为码流探测、第 3.4 节的负载测量与第 3.5 节的帧对编码。码流探测以 8 组控件配置各编 12 帧 1536×1536 的 SMPTE 测试图，解析参数集的位置与帧型，结果为：`Video GOP Size` = 0 时每帧均为 IDR，`Prepend SPS and PPS to IDR` = 1 时每个 IDR 前依次带 VPS、SPS、PPS；第 5 节实验的程序待设计批准后实现。
 
 ```
 src/components/n_hardware_heic_encoding/
@@ -188,6 +220,7 @@ src/components/n_hardware_heic_encoding/
     stream_probe.sh      8 组推流与环境记录
     scan_hevc.py         NAL 与 slice header 解析，生成 summary.json 与 summary.md
     load_probe.py        第 3.4 节的两路并发编码与 CPU 时间记录
+    stereo_probe.py      第 3.5 节的左眼 I 帧、右眼 P 帧编码与逐帧大小
   host/
     run_stream_probe.py  拷贝 board/ 至板上、运行、取回结果
     wrap_heic.py         在 PC 上将 HEVC 码流的第一帧不经重编码地封装为 HEIC
@@ -208,13 +241,14 @@ uv run --no-project python src/components/n_hardware_heic_encoding/host/run_stre
 
 板上也可直接运行：`bash board/stream_probe.sh OUT_DIR`。
 
-第 3.4 节的测量在板上直接运行，没有主机端的包装，结果留在板上，不取回主机：
+第 3.4 与 3.5 节的测量在板上直接运行，没有主机端的包装，结果留在板上，不取回主机：
 
 ```
 python3 board/load_probe.py OUT_DIR
+python3 board/stereo_probe.py OUT_DIR
 ```
 
-该脚本需要 GStreamer、带 PIL 的 `python3` 以及免密的 `sudo dmesg`，输出 `summary.md`、`summary.json` 与 `env.txt` 于 `OUT_DIR`。某一路管线失败时，该用例记为失败并附管线报错与同一时段内核日志中的 msm_vidc 行；失败的会话会留在驱动的实例表中并继续占用准入额度，须以 `sudo modprobe -r iris_vpu` 后 `sudo modprobe iris_vpu` 重新加载模块来清除。
+两个脚本都需要 GStreamer、带 PIL 的 `python3` 以及免密的 `sudo dmesg`，输出 `summary.md`、`summary.json` 与 `env.txt` 于 `OUT_DIR`；`stereo_probe.py` 另在 `OUT_DIR/streams/` 保留码流。`load_probe.py` 在某一路管线失败时将该用例记为失败，并附管线报错与同一时段内核日志中的 msm_vidc 行；`stereo_probe.py` 在管线失败或帧型序列不符时以非零状态退出。失败的会话会留在驱动的实例表中并继续占用准入额度，须以 `sudo modprobe -r iris_vpu` 后 `sudo modprobe iris_vpu` 重新加载模块来清除。
 
 HEIC 封装在 PC 上进行，参数为码流文件或含 `.265` 文件的目录，输出 `.heic` 于同一目录：
 
@@ -231,6 +265,8 @@ uv run --no-project python src/components/n_hardware_heic_encoding/host/wrap_hei
 - 单路 3072×1536@60 在实验平台上不可行（第 3.3 节）；单路拼接帧的吞吐与 CPU 负载须在 Q8B 上测定。
 - 第 3.3 节的拒绝针对单个会话，其判据未定。
 - 第 3.4 节的素材为重复的平涂插画帧，未记录逐帧时间戳，全系统计数受板上后台作业影响；零拷贝输入未经验证。
-- Q8B 所用内核与视频驱动未定。3.5 节只覆盖 mainline 情形，且只到读源码的层面。
+- 第 3.5 节的视差为均匀平移，不含遮挡与传感器噪声；右眼帧的画质未测，运动搜索范围只定出区间。
+- Q8B 所用内核与视频驱动未定。3.6 节只覆盖 mainline 情形，且只到读源码的层面。
 - 全部实测的输入为 1536×1536 的 NV12，档次为驱动默认值。RGB8 至 NV12 的转换、1520 至 1536 的补边、Main Still Picture 档次与 `LOWLATENCY_MODE` 均未测；驱动对帧尺寸的对齐粒度未测。
-- 全帧内恒定质量编码的帧大小在 `Constant Quality` = 1 时仍为链路预算的 9 至 71 倍（4.1 节），组件 n 与组件 m 的目标须在此基础上重新取舍。
+- 4.1 节的 10 Mbps 预算下，平涂插画素材的全帧内帧在 30 fps、`Constant Quality` = 1 时为每帧预算的 0.45 至 0.91 倍，余量有限；相机画面的帧大小未测，CQ 模式也不约束码率。
+- `video_transmission/lists.md` 与 `dataflow.canvas` 中的码率仍为 256 kbps 与 1 Mbps，与 4.1 节的 10 Mbps 不一致。
