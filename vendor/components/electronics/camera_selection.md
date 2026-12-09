@@ -1,12 +1,8 @@
 # 相机模组选型
 
-调研日期: 2026-12-09. 文中数字取自厂家文档, Radxa 原理图, 内核邮件列表与经销商页面, 未做实机验证.
+调研日期: 2026-12-09. 
 
 选定一块自研的立体相机板: 板上两颗 Sony IMX577, 一颗 Lattice CrossLink-NX FPGA, 一颗 Bosch IMU (型号待定). FPGA 把两路 CSI-2 以 virtual channel 聚合为一路 4-lane, 接 Radxa Dragon Q8B 的 50-pin 板对板座 J16. 它在 [electronics list](lists.md) 中的条目是 `camera`.
-
-2026-12-02 选定的 Raspberry Pi 5 加两块 Kurokesu 477C-CSI-M12 的方案已作废: 主机改为 Q8B, Q8B 只引出一路 CSI.
-
-## 主机接口
 
 Q8B 的 SoC (SC8280XP) 有 CSI0 至 CSI3 四路 PHY. 原理图 V1.30 第 9 页上 CSI0, CSI1, CSI2 的引脚全部悬空, 只有 CSI3 引到第 49 页的 J16 (`BTB_S_50P`).
 
@@ -75,26 +71,25 @@ Q8B 的 SoC (SC8280XP) 有 CSI0 至 CSI3 四路 PHY. 原理图 V1.30 第 9 页�
 
 ## 选定方案
 
-| 项 | 决定 | 依据 |
-| --- | --- | --- |
-| 主机 | Radxa Dragon Q8B, 不改板 | 用户决定 |
-| Sensor | 两颗 Sony IMX577 | 1/2.3 英寸, 4056 × 3040, 像元 1.55 µm; 取代 IMX477 |
-| 读出规格 | 每颗 1520 × 1520, RAW10, 60 fps, 取自 2×2 binning 后的中心方形窗口 | 用户要求; 窗口边长 4.71 mm, 对应 1/2.3 英寸圆像鱼眼 |
-| 每路带宽 | 有效载荷 1.39 Gbps, 含消隐约 1.6 Gbps (消隐按 15% 估) | 1520 × 1520 × 10 × 60 |
-| Sensor 到 FPGA | 每颗 2-lane, 每 lane 约 0.8 Gbps | IMX577 单 lane 上限 2.1 Gbps |
-| 合并器件 | Lattice CrossLink-NX, 放在相机板上 | 用户决定; 两组硬核 4-lane D-PHY, 每 lane 2.5 Gbps |
-| 合并方式 | virtual channel 聚合: 两路各带一个 VC ID, 交替发送 | 用户决定; Lattice 的参考设计 FPGA-RD-02148 在维护 |
-| FPGA 到主机 | 一路 4-lane; 有效载荷 2.77 Gbps, 含消隐约 3.2 Gbps, 每 lane 约 0.8 Gbps | 两路之和 |
-| 同步 | 两颗 sensor 共用一颗晶振作 INCK, XVS 与 XHS 互连 | 消除两路之间的时钟漂移, 行级锁定的前提 |
-| IMU | Bosch, 板载, 与相机刚性固连; 型号在 BMI088, BMI330, BMI323, BMI270 四款中按库存确定 | 见下文 IMU 一节; 不用 InvenSense |
-| 镜头座 | 两个 M12 座 | 用户要求 |
-| 基线 | 由本仓库的几何优化给出 | 用户决定; 两颗 sensor 在同一块刚性板上, 基线在开板时固定 |
-| 控制总线 | 两颗 sensor, FPGA 与 IMU 都挂在 CCI_I2C5 上; 两颗 sensor 的地址要错开 | J16 只有一组 I²C |
-| 供电 | 板上由 3.3 V 生成 sensor 的 2.8 V, 1.8 V, 1.05 V 与 FPGA 的核电压 | J16 只供 3.3 V |
-| Bitstream | 自行开发, 基于 Lattice 参考设计, 用 Radiant 的免费授权 | 用户决定 |
-| 板的硬件设计 | 委托深圳的 design house | 用户决定 |
+| 项             | 决定                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| 主机            | Radxa Dragon Q8B, 不改板                                                                                  |
+| Sensor        | 两颗 Sony IMX577<br>1/2.3 英寸, 4056 × 3040, 像元 1.55 µm;                                                   |
+| 读出规格          | 每颗 1520 × 1520, RAW10, 60 fps, 取自 2×2 binning 后的中心方形窗口                                                 |
+| 每路带宽          | 有效载荷 1.39 Gbps, 含消隐约 1.6 Gbps (消隐按 15% 估)<br>1520 × 1520 × 10 × 60                                     |
+| Sensor 到 FPGA | 每颗 2-lane, 每 lane 约 0.8 Gbps<br>IMX577 单 lane 上限 2.1 Gbps, D-PHY 1.2 (datasheet 第 1 页)                                              |
+| 合并器件          | Lattice CrossLink-NX, 放在相机板上<br>两组硬核 4-lane D-PHY, 每 lane 2.5 Gbps                                     |
+| 合并方式          | virtual channel 聚合: 两路各带一个 VC ID, 交替发送                                                                 |
+| FPGA 到主机      | 一路 4-lane; 有效载荷 2.77 Gbps, 含消隐约 3.2 Gbps, 每 lane 约 0.8 Gbps                                            |
+| 同步            | 两颗 sensor 共用一颗晶振作 INCK, XVS 与 XHS 互连                                                                   |
+| IMU           | Bosch, 板载, 与相机刚性固连; 型号在 BMI088, BMI330, BMI323, BMI270 四款中按库存确定                                        |
+| 镜头座           | 两个 M12 座                                                                                               |
+| 基线            | 由本仓库的几何优化给出                                                                                            |
+| 控制总线          | 两颗 sensor, FPGA 与 IMU 都挂在 CCI_I2C5 上; 两颗 sensor 的地址用 IMX577 的 `SLASEL` 脚 (A8) 错开: 一颗接低或悬空, 7 位地址 0x1A; 一颗接高, 0x10<br><br>J16 只有一组 I²C; 依据 IMX577-AACK-C datasheet 第 17 页 |
+| 供电            | 板上由 3.3 V 生成 sensor 的 2.8 V, 1.8 V, 1.05 V 与 FPGA 的核电压<br><br>J16 只供 3.3 V                             |
+| Bitstream     | 基于 Lattice 参考设计, 用 Radiant 的免费授权                                                                       |
 
-## 合并器件
+## Merger Chip
 
 | 型号 | 逻辑规模 | 封装 | 单价 (小批量) | 状态 |
 | --- | --- | --- | --- | --- |
@@ -103,9 +98,9 @@ Q8B 的 SoC (SC8280XP) 有 CSI0 至 CSI3 四路 PHY. 原理图 V1.30 第 9 页�
 
 两个型号都只有两组硬核 D-PHY, 而本设计需要两路进, 一路出共三路接口. 输出走硬核; 两路输入中至少一路要用普通高速 I/O 搭的软核 D-PHY. 软核的速率上限低于硬核.
 
-**待核实: LIFCL-17 是否够用.** 聚合要缓存整行像素 (1520 像素 × 10 bit × 两路), 它的块存储够不够没有核实; 72 WLCSP 引出的高速差分对够不够接两路软核输入也没有核实, 该封装的用户 I/O 数在不同资料里写的是 36, 40, 45, 互相不一致.
+待核实: LIFCL-17 是否够用. 聚合要缓存整行像素 (1520 像素 × 10 bit × 两路), 它的块存储够不够没有核实; 72 WLCSP 引出的高速差分对够不够接两路软核输入也没有核实, 该封装的用户 I/O 数在不同资料里写的是 36, 40, 45, 互相不一致.
 
-FPGA 之外, 板上还要一颗 SPI flash 存 bitstream: CrossLink-NX 的配置是易失的, 上电后从外部 flash 加载.
+FPGA 之外, ==板上还要一颗 SPI flash 存 bitstream==: CrossLink-NX 的配置是易失的, 上电后从外部 flash 加载.
 
 Lattice 的 virtual channel 聚合参考设计: 文档 FPGA-RD-02148, v1.2, 2025-10-28, 在维护, 免费; CrossLink-NX 上支持 2 至 8 路输入, 1, 2, 4 lane, 全部 RAW 数据类型.
 
@@ -113,7 +108,7 @@ Lattice 的 virtual channel 聚合参考设计: 文档 FPGA-RD-02148, v1.2, 2025
 
 ## IMU
 
-候选限定为 Bosch, 共四款, 由 design house 查询库存后确定型号. 数据取自 Bosch 官网产品页:
+候选限定为 Bosch, 共四款, 由 design house 查询库存后确定型号:
 
 | 型号 | Bosch 的定位 | 封装 | 陀螺噪声密度 | 加速度计噪声密度 | ODR | 中断脚 | 接口 | 上游内核驱动 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -128,29 +123,14 @@ Lattice 的 virtual channel 聚合参考设计: 文档 FPGA-RD-02148, v1.2, 2025
 
 IMU 走 CCI_I2C5 时采样率受这组 I²C 的速率限制; 要更高的采样率须另从 40-pin 排针引 SPI. 接口取哪一种还没有定.
 
-## 已否决的方案
-
-| 方案 | 否决原因 |
-| --- | --- |
-| Qualcomm CSIPHY combo 模式, 两颗 IMX577 直连 | 第二个口只有 1 条数据 lane, IMX577 公开资料只有 2-lane 与 4-lane 输出; 上游内核只为 X1E80100 写了描述, 驱动拒绝该模式, SC8280XP 没有覆盖 |
-| Combo 模式, 换用 OV4689 | 约 40 fps, 达不到 60 fps; 像元降到 2 µm; 仍需自写内核驱动 |
-| 换用引出多路 CSI 的主机 | 用户不换主机 |
-| Raspberry Pi 5 加两块 Kurokesu 477C-CSI-M12 | 主机已改为 Q8B |
-
-Combo 模式的 lane 划分, 取自 Qualcomm 的 RB5 移植文档: 第一颗相机用 PHY lane 2:0, 时钟在 lane 1, 数据最多 2 条; 第二颗用 lane 4:3, 时钟在 lane 4, 数据 1 条在 lane 3.
-
 ## 没有核实的
 
-- SC8280XP 的 camss 是否能按 virtual channel 把一路 CSI 拆成两路图像. 这是选定方案在主机软件上的前提.
 - LIFCL-17 的存储与高速差分对数量, 见合并器件一节.
 - CrossLink-NX 软核 D-PHY 接收的每 lane 速率上限, 须不低于这里的 0.8 Gbps.
 - 聚合的延迟: Lattice 称极小, 没有给数字.
 - 输出端的时钟模式 (连续或非连续) 与线速率要与 SC8280XP 的 CSIPHY 接收端对上. Arducam 论坛有 CamArray 接自制主机时检测不到时钟 lane 的案例, bitstream 里应做成可配置.
 - IMX477 的停产: Sony 的官方通知没有找到, 旁证为 NVIDIA 论坛 2024 年的帖子与 Luxonis 把 IMX477 模组下架并以 IMX577 替代.
-- IMX577 单 lane 2.1 Gbps 的上限来自转载的规格摘要, Sony 原件没有读到.
-- IMX577 是否有 1-lane 输出模式: 公开资料只列 2-lane 与 4-lane, 完整寄存器手册没有拿到.
 - IMX577 的驱动: 上游内核的 `imx412` 据记忆覆盖 IMX577, 没有针对 Q8B 的内核查证.
-- 两颗 IMX577 的 I²C 地址选择方式, 以及与 IMU, FPGA 的地址是否冲突.
 - J16 座子的确切料号: 原理图只写 `BTB_S_50P`, 系统框图写 I-PEX.
 - Radiant 2025.2 之后 MIPI IP 的授权划分: 老版手册写明 D-PHY 模块不需要授权, 新版把一部分 IP 划入订阅, MIPI 在免费与订阅两栏里都出现.
 - Radiant 在 Fedora 上能否安装.
@@ -184,6 +164,8 @@ Combo 模式的 lane 划分, 取自 Qualcomm 的 RB5 移植文档: 第一颗相�
 - [Bosch BMI270](https://www.bosch-sensortec.com/en/products/motion-sensors/imus/bmi270)
 - [Linux: drivers/iio/accel](https://github.com/torvalds/linux/tree/master/drivers/iio/accel)
 - [Linux: drivers/iio/imu](https://github.com/torvalds/linux/tree/master/drivers/iio/imu)
+- [Sony IMX577-AACK-C datasheet (Sunnywale 转存)](https://www.sunnywale.com/uploadfile/2023/0607/IMX577-AACK-C(Awin).pdf)
+- [Raspberry Pi HQ Camera 原理图](https://datasheets.raspberrypi.com/hq-camera/hq-camera-schematics.pdf)
 - [Qualcomm: RB5 Platform Software Porting Guide, Module configuration](https://docs.qualcomm.com/bundle/publicresource/topics/80-88500-1/61_Module_configuration_.html)
 - [LKML: dt-bindings qcom,x1e80100-camss combo-mode endpoints](https://lkml.iu.edu/hypermail/linux/kernel/2603.3/04958.html)
 - [PATCH v18 phy: qcom-mipi-csi2](https://ratatoskr.run/linux-arm-msm/2026/09/17590361/t)
