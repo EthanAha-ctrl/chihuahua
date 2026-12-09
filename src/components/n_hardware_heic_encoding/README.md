@@ -205,7 +205,7 @@ SM8350 与 SC8280XP 的 iris 支持另有补丁系列 "media: iris: introduce SM
 | S4 | 质量与帧大小 | `Constant Quality` = 1 时的每帧字节数，素材为平涂插画与 SMPTE 测试图（第 3.2 节） | 相机画面或公开测试序列；PSNR 与 SSIM |
 | S5 | 双目帧对的 I/P 编码 | 均匀视差 0 至 256 px 下的左、右眼帧大小，对照为全帧内（第 3.5 节） | 真实双目画面；右眼帧的 PSNR；运动搜索范围的确切值 |
 
-S1 不再尝试单路 3072×1536：该规格已知被固件拒绝（第 3.3 节）。S4 的素材优先取 IMX477 的实拍样片，其次为公开测试序列。
+S1 不再尝试单路 3072×1536：该规格已知被固件拒绝（第 3.3 节）。S4 的素材优先取 IMX577 的实拍样片，其次为公开测试序列。
 
 已完成的实测全部经 GStreamer 的 `v4l2h265enc` 进行，没有逐帧时间戳。S3 的逐帧时延须由板端以 Python `ctypes` 直接调用 V4L2 的 ioctl 与 `mmap` 来记录，该程序尚未实现。板端现有脚本依赖 GStreamer 与系统自带的 `python3`，`load_probe.py` 另需 PIL；主机端现有脚本只用标准库。若后续分析需要 NumPy 等依赖，由 `pyproject.toml` 的 dependency group 管理，该 group 尚未建立。
 

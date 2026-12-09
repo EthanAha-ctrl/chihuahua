@@ -32,7 +32,7 @@ Get parts ready:
 - h. E-nose sensor. Sensor selection, placement, and the odor field and sensor response model for simulation.
 - i. Omnidirectional microphone array. ST BlueCoin (STEVAL-BCNKT01V1) with four digital MEMS microphones; it reports the direction of a human voice as one of four quadrants. See [electronics list](vendor/components/electronics/lists.md).
 - j. CAN board bringup. mjbots pi3hat r4.5 stacked on the 40-pin header of the Radxa Dragon Q8B, whose two SPI buses sit on the pins the pi3hat uses. The pi3hat host library drives Broadcom registers directly; port its hardware layer to the kernel `spidev` and GPIO character device interfaces, check the logic level and the 5 V pins of the header, then verify the SPI timing with a logic analyzer and measure the CAN cycle time and jitter. See [AI board list](vendor/components/ai_board/lists.md).
-- k. Stereo camera bringup. Two Kurokesu 477C-CSI-M12 (IMX477) on the 50-pin board-to-board connector of the Q8B, which carries one 4-lane CSI-2 port, through a custom merge board. Port the `imx477` sensor driver, write the device tree overlay, synchronise the two sensors over XVS, run the libcamera software ISP, and calibrate the stereo pair. Until the merge board exists, bring up with two off-the-shelf USB 3 Bayer raw cameras. See [camera selection](vendor/components/electronics/camera_selection.md).
+- k. Stereo camera bringup. A custom stereo camera board on the 50-pin board-to-board connector of the Q8B, which carries one 4-lane CSI-2 port. The board holds two Sony IMX577 on a shared clock with XVS and XHS tied together, a Lattice CrossLink-NX FPGA that aggregates the two CSI-2 streams into one by virtual channel, and a Bosch IMU. Develop the FPGA bitstream from the Lattice virtual channel aggregation reference design on the LIFCL-40-EVN evaluation board and fix the pin assignment before the board is laid out; bring up the IMX577 sensor driver, write the device tree overlay, split the two virtual channels in the camera subsystem of the SC8280XP, run the libcamera software ISP, and calibrate the stereo pair with the IMU. Until the board exists, bring up with two off-the-shelf USB 3 Bayer raw cameras. See [camera selection](vendor/components/electronics/camera_selection.md).
 - l. TPU training. Study training on Google TPUs (Tensor Processing Units): whether the training workloads of this project can run on them, and at what cost and speed compared with GPUs.
 - m. Ultra low latency video transmission. See [video transmission list](vendor/components/video_transmission/lists.md).
 - n. Hardware HEIC encoding. Encode every frame of the video stream as a HEIC image, that is an intra-only HEVC frame at constant quality, with the hardware video encoder of the Snapdragon 8cx Gen 3 on the Q8B. The mainline Venus driver exposes this as the constant-quality bitrate mode of its HEVC encoder. Whether the kernel of the Q8B provides this path has not been checked.
@@ -182,12 +182,35 @@ Chips and modules connected to the Qualcomm Snapdragon 8cx Gen 3 (SC8280XP) of t
 | SC8280XP | PCIe 3.0 ×2（M.2 M Key 槽） | Hailo-8 | ai_board list |
 | SC8280XP | PCIe 3.0 | QPS615 交换芯片，其下为 2.5GbE 以太网与 50 针接口上的 PCIe ×2 | Radxa 原理图 |
 | SC8280XP | PCIe 3.0 ×1（M.2 E Key 槽） | Wi-Fi 模组（未选定） | Radxa 官方 |
-| SC8280XP | MIPI CSI-2，4 lane（50 针板对板接口） | 合并板（自研），其下两颗 Sony IMX477（Kurokesu 477C-CSI-M12），两者之间有 XVS 同步线 | camera selection |
+| SC8280XP | MIPI CSI-2，4 lane（50 针板对板接口） | 相机板（自研）上的 Lattice CrossLink-NX FPGA，其下两颗 Sony IMX577，各走 2 lane，以 virtual channel 聚合；两颗 sensor 共用时钟并有 XVS 同步线；同板有一颗 Bosch IMU（型号未定） | camera selection |
 | SC8280XP | 40 针排针上的 SPI4 与 SPI20 | pi3hat r4.5 的三颗 STM32G4：两颗各带两路 CAN-FD，第三颗带板载 IMU 和低速 CAN | ai_board list，mjbots 资料 |
 | pi3hat | 四路高速 CAN-FD | 14 块 AK48-2405-2D-A2 驱动板，各驱动一个 AKE40-6 | ai_board list |
 | SC8280XP | 内存总线、UFS、SD | LPDDR4X、UFS 模组或 microSD | Radxa 官方 |
 | SC8280XP | USB 或 UART，未定 | 串口适配板（未选定），其下 7 个 STS3215 走半双工 TTL 总线 | ai_board list |
 | Q8B | 载板与链路未定 | BlueCoin 核心板：STM32F446 加四颗 MP34DT06J 麦克风 | electronics list |
+
+## Appendix: stereo camera board
+
+Decisions for the stereo camera, as of 2026-12-09. Nothing here has been verified on hardware. Details, rejected options and open items: [camera selection](vendor/components/electronics/camera_selection.md).
+
+| 项 | 决定 |
+| --- | --- |
+| 主机接口 | Radxa Dragon Q8B 的 50 针板对板座 J16，只引出 CSI3 一路 4 lane；SoC 的其余三路 CSI 悬空 |
+| Sensor | 两颗 Sony IMX577，在同一块自研相机板上 |
+| 读出规格 | 每颗 1520 × 1520，RAW10，60 fps，取自 2×2 binning 后的中心方形窗口；每路含消隐约 1.6 Gbps |
+| 合并器件 | Lattice CrossLink-NX FPGA，放在相机板上；首选 LIFCL-40（121 csfBGA，6 × 6 mm） |
+| 合并方式 | virtual channel 聚合；sensor 到 FPGA 各 2 lane，FPGA 到主机 4 lane，每 lane 约 0.8 Gbps |
+| 同步 | 两颗 sensor 共用晶振，XVS 与 XHS 互连 |
+| IMU | Bosch，板载，与相机刚性固连；型号在 BMI088、BMI330、BMI323、BMI270 中按库存确定 |
+| 基线 | 由本仓库的几何优化给出 |
+| Bitstream | 自行开发，基于 Lattice 的 virtual channel 聚合参考设计 |
+| 板的硬件设计 | 委托 design house |
+
+Open items:
+
+- LIFCL-17（72 WLCSP，3.7 × 4.1 mm）是否够用：行缓冲所需的存储与该封装的高速差分对数量没有核实。
+- SC8280XP 的相机子系统能否按 virtual channel 把一路 CSI 拆成两路图像，没有查证。
+- IMU 走相机座上的 I²C 还是另从 40 针排针引 SPI，没有定。
 
 ## Appendix: video dataflow
 

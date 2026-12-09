@@ -148,16 +148,16 @@
 
   <!-- merge board and cameras -->
   <rect class="tbd" x="1330" y="690" width="230" height="70" rx="6"/>
-  <text class="t name m" x="1445" y="720">合并板（自研，未制作）</text>
-  <text class="d m" x="1445" y="740">两路 CSI-2 入，一路出</text>
+  <text class="t name m" x="1445" y="720">相机板 FPGA（自研，未制作）</text>
+  <text class="d m" x="1445" y="740">两路 CSI-2 入，VC 聚合一路出</text>
 
   <rect class="ext" x="1270" y="840" width="170" height="80" rx="6"/>
-  <text class="t name m" x="1355" y="874">Sony IMX477</text>
-  <text class="d m" x="1355" y="896">Kurokesu 477C-CSI-M12</text>
+  <text class="t name m" x="1355" y="874">Sony IMX577</text>
+  <text class="d m" x="1355" y="896">自研相机板，M12 镜头座</text>
 
   <rect class="ext" x="1470" y="840" width="170" height="80" rx="6"/>
-  <text class="t name m" x="1555" y="874">Sony IMX477</text>
-  <text class="d m" x="1555" y="896">Kurokesu 477C-CSI-M12</text>
+  <text class="t name m" x="1555" y="874">Sony IMX577</text>
+  <text class="d m" x="1555" y="896">自研相机板，M12 镜头座</text>
 
   <!-- serial adapter and servos -->
   <rect class="tbd" x="700" y="180" width="220" height="70" rx="6"/>
