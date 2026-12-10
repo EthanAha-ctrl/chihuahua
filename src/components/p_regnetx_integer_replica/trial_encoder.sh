@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Trial compile of one token-grid encoder configuration (export_onnx.py --model) for the Hailo-8: export the ONNX with random weights,
+# Trial compile of one configuration of the token-grid encoder (export_onnx.py) for the Hailo-8: export the ONNX,
 # quantize at optimization level 0 with 64 calibration images, compile with --performance. Runs on the DFC
 # host in the environment of component f. Any failed step stops the script.
 #
 # Usage:
 #   src/components/p_regnetx_integer_replica/trial_encoder.sh <label> [export_onnx.py options]
-#   e.g. trial_encoder.sh s12 --model fastvit_s12
-#        trial_encoder.sh regnet --model regnetx_1.6gf
-#        trial_encoder.sh regnet_zoo_6ch --model regnetx_1.6gf --in-channels 6 \
+#   e.g. trial_encoder.sh regnet
+#        trial_encoder.sh regnet_zoo_6ch --in-channels 6 \
 #            --pretrained artifacts/p/regnetx_1.6gf.onnx
 # A relative --pretrained path is taken from the repository root. With --in-channels 6 every calibration sample is
 # one image repeated as both frames.

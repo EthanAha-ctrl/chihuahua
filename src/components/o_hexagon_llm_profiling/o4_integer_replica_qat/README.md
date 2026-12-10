@@ -10,7 +10,7 @@
 
 ## 2. 要点
 
-- 同类工作见组件 p（`fastvit_sa12` 在 Hailo-8 上的整数复刻）。QAIRT 接受外部给定的 encoding，o1 已以 overrides 固定过 KV cache、RoPE 表与 mask 的范围，训练所得参数上片有官方支持的路径。
+- 同类工作见组件 p（Hailo-8 上量化整数模型的复刻）。QAIRT 接受外部给定的 encoding，o1 已以 overrides 固定过 KV cache、RoPE 表与 mask 的范围，训练所得参数上片有官方支持的路径。
 - HTP 的舍入与饱和规则没有公开文档，复刻以 x86 HTP 模拟器为参照逐层比对；能否做到逐位一致就不知道了。
 
 ## 3. 完成判据

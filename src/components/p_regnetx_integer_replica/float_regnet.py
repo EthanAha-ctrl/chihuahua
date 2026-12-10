@@ -93,9 +93,6 @@ class RegNetXEncoder(nn.Module):
         """Stem and stages 1 to 3: everything before stage 4."""
         return [self.stem, self.stage1, self.stage2, self.stage3]
 
-    def attention_blocks(self) -> int:
-        return 0
-
     def load_model_zoo(self, onnx_path: Path) -> tuple[torch.Tensor, torch.Tensor]:
         """Load the weights of the Model Zoo regnetx_1.6gf ONNX, every batch norm folded into its convolution.
         Returns weight and bias of the 1000-class classifier, which this trunk does not hold. Any missing,
@@ -144,7 +141,3 @@ class RegNetXEncoder(nn.Module):
         if unused:
             raise ValueError(f"{onnx_path}: tensors not loaded: {unused[:8]}")
         return classifier
-
-    def fuse(self) -> "RegNetXEncoder":
-        """Nothing to fold: the network is already one convolution per layer."""
-        return self

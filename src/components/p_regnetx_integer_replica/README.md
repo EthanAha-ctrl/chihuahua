@@ -1,6 +1,6 @@
 # p：regnetx_1.6gf 整数模型复刻
 
-**摘要** 本组件的对象是图像 embedding 骨干在 Hailo-8 上执行的量化整数模型：在 NVIDIA GPU 上以 PyTorch 逐位复刻，结构与片上模型逐层相同，并给出把整数参数送回 Hailo-8 的写回路径。骨干为魔改的 `regnetx_1.6gf`，其选型与在 Hailo-8 上的实测见 §5。§1 至 §4 的方法在此前的骨干 `fastvit_sa12` 上建立并验证，编译产物来自组件 f：§1 说明参数上片的方法；§2 说明整数参照的执行条件；§3 自 DFC 位精确仿真器截取整数参数与中间张量，以 PyTorch 逐位复刻，并写成显式的 `nn.Module`；§4 把整数参数写回 HAR 并编译为 HEF。同一方法在 `regnetx_1.6gf` 上的截取、复刻与验证尚未进行，列于 §5。参数的训练不在本组件范围内。
+**摘要** 本组件的对象是图像 embedding 骨干在 Hailo-8 上执行的量化整数模型：在 NVIDIA GPU 上以 PyTorch 逐位复刻，结构与片上模型逐层相同，并给出把整数参数送回 Hailo-8 的写回路径。骨干为魔改的 `regnetx_1.6gf`，其选型与在 Hailo-8 上的实测见 §5。§1 至 §4 的方法在此前的骨干 `fastvit_sa12` 上建立并验证，编译产物来自组件 f：§1 说明参数上片的方法；§2 说明整数参照的执行条件；§3 自 DFC 位精确仿真器截取整数参数与中间张量，以 PyTorch 逐位复刻；§4 把整数参数写回 HAR 并编译为 HEF。同一方法在 `regnetx_1.6gf` 上的截取、复刻与验证尚未进行，列于 §5。参数的训练不在本组件范围内。
 
 ## 1. 自训练整数参数上片的方法
 
@@ -62,50 +62,6 @@ HSim 的结果依赖执行设备与执行模式。以组件 f 的量化 HAR 与�
 
 三组截取全部通过：Imagenette 验证图像 2 张（含算子张量）、64 张（seed 7，仅层张量）、均匀噪声图像 4 张。64 张图像的 T2 在 GPU 上耗时 10.1 s，HSim 在 CPU 上截取同一批需 110 s。
 
-### 3.4 模块形式
-
-replica.py 是图解释器：读入截取的图，按拓扑序执行。[model.py](model.py) 把同一网络写成显式的 PyTorch 模块 `IntFastViT`，分三级：
-
-| 级别 | 类 | 内容 |
-| --- | --- | --- |
-| 原子算子 | `IntOp` | intops.py 的一个整数算子，附其配置与整数数组 |
-| 层 | `IntConv`、`IntDepthwise`、`IntConvAdd`、`IntDense`、`IntMatmul` 等 17 个 | HN 的一层，即固定次序的若干原子算子 |
-| 网络 | `IntFastViT` | 95 层按 stem、四个 stage、head 组织，`forward` 为显式代码 |
-
-95 层的组织如下。DFC 在解析时已把重参数化分支、批归一化与片上归一化各自合并为一层，因此各 block 对应的是片上结构。
-
-| 部分 | 层 | 结构 |
-| --- | --- | --- |
-| 输入 | input_layer1、normalization1 | 片上归一化为 1×1 深度卷积 |
-| stem | conv1、dw1、conv2 | 3×3 步长 2，深度 3×3 步长 2，1×1；输出 56×56×64 |
-| stage 1 | dw2–dw5、conv3–conv6 | 2 个 RepMixer block，64 通道 |
-| stage 2 | conv7、conv8；dw6–dw9、conv9–conv12 | 下采样（分组 7×7 步长 2，1×1）；2 个 RepMixer block，28×28×128 |
-| stage 3 | conv13、conv14；dw10–dw21、conv15–conv26 | 下采样；6 个 RepMixer block，14×14×256 |
-| stage 4 | conv27、conv28；dw22；其余 34 层 | 下采样；7×7 深度卷积位置编码；2 个注意力 block，7×7×512 |
-| head | conv37、avgpool1、fc1、fc2、resize1、ew_mult1、avgpool2、fc3 | 分组 3×3 扩展至 1024 通道，squeeze-excite，全局平均池化，分类器 |
-| 输出 | output_layer1 | 反量化参数的载体 |
-
-各 block 的层构成：
-
-- RepMixer block（4 层）：深度 3×3（重参数化后的 token mixer），随后是 ConvFFN，即深度 7×7、1×1 扩展（GELU）、1×1 投影；投影层为 conv&add，其第二输入是 token mixer 的输出。
-- 注意力 block（17 层）：批归一化；特征图与 token 序列之间的两次重排；qkv 投影被 DFC 拆为三个卷积；两次矩阵乘；softmax 展开为 reduce max、带指数表的逐元素减、带倒数表的 reduce sum、逐元素乘四层；1×1 投影；与 block 输入的逐元素加；最后是 ConvFFN。
-
-kernel 与 bias 注册为不求梯度的整数参数，其余数组注册为 buffer，共 1337 个数组，全部进入 `state_dict`。`writeback_targets()` 给出 writeback.py `--targets` 所需的 142 个 kernel 与 bias。
-
-模块以 `load_capture()` 自截取装入。装入时逐层核对：截取的 95 层须各由恰好一个层模块认领，层的 acceleras 类与原子算子序列须与模块声明的一致，否则报错。[verify_model.py](verify_model.py) 另做五项检查：
-
-| 检查 | 内容 |
-| --- | --- |
-| wiring | 追踪一次前向：每层恰好运行一次，其输入来自 HN 所列的层且次序相同 |
-| M1 | 每个层模块在 HSim 输入下的输出 |
-| M2 | 自 uint8 图像起整网的各层输出与 logits |
-| replica | 与 replica.py 在同一批图像上的输出 |
-| state | 经 `load_state_dict` 装入的第二个模块输出相同；`writeback_targets()` 等于截取中的 kernel 与 bias |
-
-三组截取（验证图像 2 张、64 张，噪声图像 4 张）五项全部通过；以扰动写回后的参数装入、在 64 张验证图像上与 replica.py 比较，同样通过。把某个 block 的跳连接错、把模型中的层改名、或把层的类写错，三种情形分别在 wiring 检查与装入时报错。
-
-模块中可改且能上片的是 kernel 与 bias 的整数值。结构的改动无法经 writeback.py 上片，因为 HEF 的结构由 DFC 自 ONNX 编译得到。
-
 ## 4. `fastvit_sa12` 的整数参数写回
 
 ### 4.1 写回路径
@@ -162,11 +118,11 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
 ## 5. 骨干改为 `regnetx_1.6gf`：选型与 TODO
 
-图像 embedding 的骨干已由 `fastvit_sa12` 改为魔改的 `regnetx_1.6gf`：去掉分类头，输入改为 384×384×6（当前帧与 1 帧历史按通道拼接），stage 4 的步长改为 1，输出 24×24 的 token 网格，dim 为 912，整个骨干留在两块 Hailo-8 上。选型的依据见第 1 项，另一个候选 `fastvit_s12` 已排除。结构见下图，由 `draw_network.py` 自 `float_regnet.py` 的前向形状生成。以下事项按顺序排列。
+图像 embedding 的骨干为魔改的 `regnetx_1.6gf`：去掉分类头，输入改为 384×384×6（当前帧与 1 帧历史按通道拼接），stage 4 的步长改为 1，输出 24×24 的 token 网格，dim 为 912，整个骨干留在两块 Hailo-8 上。选型的依据见第 1 项。结构见下图，由 `draw_network.py` 自 `float_regnet.py` 的前向形状生成。以下事项按顺序排列。
 
 ![regnetx_1.6gf encoder](../../../docs/p_regnetx_encoder.png)
 
-1. **评估魔改骨干在 Hailo-8 上的性能与 context 数。** 候选为 `regnetx_1.6gf` 与 `fastvit_s12`，后者的 dim 为 512。判据为每拍 16.7 ms 内两块卡各完成 2 幅，即每卡每秒 120 幅。
+1. **评估魔改骨干在 Hailo-8 上的性能与 context 数。** 判据为每拍 16.7 ms 内两块卡各完成 2 幅，即每卡每秒 120 幅。
 
    | 步骤 | 内容 | 产出 |
    | --- | --- | --- |
@@ -181,12 +137,10 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
    | 模型 | 输入 | 输出 | 权重 | context 数 | 编译耗时 | FPS（hw_only） | FPS（streaming） | 硬件时延 | 功耗 |
    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-   | 原 `fastvit_sa12`（参照） | 224×224×3 | 1000 类 | Model Zoo | 1 | — | 1113.4 | — | 8.04 ms | 2.81 W |
-   | 魔改 `fastvit_s12` | 384×384×3 | 24×24×512 | 随机 | 4 | 26977 s（7 h 30 min） | 117.1 | 117.0 | 7.61 ms | 1.79 W |
    | 魔改 `regnetx_1.6gf` | 384×384×3 | 24×24×912 | 随机 | 1 | 9228 s（2 h 34 min） | 1013.6 | 1013.6 | 3.34 ms | 5.12 W |
    | 魔改 `regnetx_1.6gf` | 384×384×6 | 24×24×912 | Model Zoo | 1 | 460 s | 1087.2 | 949.8 | 3.21 ms | 4.76 W |
 
-   两个魔改模型的参数量均为 8.26 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到；hw_only 不含主机一侧的数据传输，streaming 含之。`regnetx_1.6gf` 为单 context，吞吐为判据的 8.4 倍；`fastvit_s12` 为 4 个 context，吞吐低于判据。二者的差别来自层的形态：`fastvit_s12` 的 ConvFFN 含 4 倍扩展，stage 4 不下采样之后在 24×24 的分辨率上出现 2048 通道的特征图；`regnetx_1.6gf` 的瓶颈比为 1，最宽处即输出的 912 通道。据此选定 `regnetx_1.6gf`。
+   模型的参数量为 8.26 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到；hw_only 不含主机一侧的数据传输，streaming 含之。两行均为单 context，吞吐为判据的 8 倍以上。此前评估过的另一候选 `fastvit_s12` 在同一输入规格下编译为 4 个 context，117.1 FPS，不满足判据，已排除。
 
    最后一行为设计规格下的输入：当前帧与前一帧沿通道拼接，当前帧在前。6 通道的第一层等同于时间深度为 2 的 3D 卷积作用于两帧。权重取自 Hailo Model Zoo v2.20.0 的 `regnetx_1.6gf`（pycls，ImageNet），batch norm 折叠进卷积；第一层的核复制到两帧并各除以 2，使两帧相同时的输出等于 3 通道网络。`export_onnx.py` 在导出前做两项检查：主干恢复 stage 4 的步长 2 并接上分类头，在 224×224 上与 Model Zoo 的 ONNX 比较 logits，最大差 4.5×10⁻⁶；两帧相同时与 3 通道网络比较输出，最大差 3.6×10⁻¹⁴。Imagenette 为静态图像，每个校准样本的两帧相同。该 HEF 在第二块 Hailo-8 上的结果为 1087.2、959.6 FPS，3.20 ms，4.79 W。6 通道下 streaming 低于 hw_only 约 12%，3 通道下二者相等；每帧输入的数据量由 442 KB 增至 885 KB，但是差距来自主机 CPU 还是 PCIe 就不知道了。装入 Model Zoo 权重后编译耗时由 9228 s 降至 460 s，其间没有布局超时，原因未查明。
 
@@ -194,9 +148,9 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
    ```bash
    ./download.sh --with-hailo-regnetx-1.6gf --with-imagenette
-   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch --model regnetx_1.6gf --in-channels 6 \n       --pretrained artifacts/p/regnetx_1.6gf.onnx
-   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet --model regnetx_1.6gf
-   src/components/p_regnetx_integer_replica/trial_encoder.sh s12 --model fastvit_s12
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch --in-channels 6 \
+       --pretrained artifacts/p/regnetx_1.6gf.onnx
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet
    hailortcli benchmark artifacts/p/encoder_regnet_zoo_6ch/encoder.hef -t 15 --batch-size 1
    ```
 

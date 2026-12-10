@@ -15,7 +15,7 @@
 | mjbots quad A1 / pi3hat 生态 | quad 提供机器人软硬件设计；pi3hat r4.5 提供 Pi 3 / 4 接口、5 路独立 CAN-FD 与 IMU       | 重点参考多总线调度、控制固件和硬件设计；quad 声明大部分文件 Apache-2.0，复用时按文件核对。关节协议需与本项目执行器匹配                                                            | [quad 源码与设计](https://github.com/mjbots/quad) · [pi3hat r4.5 文档](https://github.com/mjbots/pi3hat/blob/master/docs/reference.md)                                                                                                                                       |
 
 
-主机为 Radxa Dragon Q8B（Qualcomm Snapdragon 8cx Gen 3）＋两颗 Hailo-8，选型依据见 [推理引擎选型](inference_engine_selection.md)。Hailo-8 承担视觉感知，模型以 FastViT 为主；VLM 不在该选型的覆盖范围内。运动策略在主机 CPU 上运行。当前路径为方案 C，由实物测试验证；方案 D 自 2026-12-03 起搁置，下文保留它的记录。
+主机为 Radxa Dragon Q8B（Qualcomm Snapdragon 8cx Gen 3）＋两颗 Hailo-8，选型依据见 [推理引擎选型](inference_engine_selection.md)。Hailo-8 承担视觉感知，图像骨干为卷积网络 `regnetx_1.6gf`；VLM 不在该选型的覆盖范围内。运动策略在主机 CPU 上运行。当前路径为方案 C，由实物测试验证；方案 D 自 2026-12-03 起搁置，下文保留它的记录。
 
 约束来源：
 
@@ -38,7 +38,7 @@
 
 叠装：两颗 Hailo-8 装在 Q8B 板上的 M.2 槽内，40 针排针留给 pi3hat 或 CAN HAT，同一套硬件可用于 C、D。Q8B 板面为 100 × 75 mm。
 
-Hailo-8 的性能定位（Model Zoo v2.20.0 官方数字，224×224）：`fastvit_sa12` 编译为单个 context，1114 FPS；`vit_base` 被切成 8 个 context，29 FPS。多 context 模型每次推理都要经 PCIe 换入各 context，吞吐受 PCIe 链路带宽影响。Hailo-8（26 TOPS）与 Hailo-10H 的计算机视觉性能相当（[CNX Software 评测](https://www.cnx-software.com/2026/01/20/raspberry-pi-ai-hat-2-review-a-40-tops-ai-accelerator-tested-with-computer-vision-llm-and-vlm-workloads/)）。
+Hailo-8 的性能定位（Model Zoo v2.20.0 官方数字，224×224）：`regnetx_1.6gf` 为 2551 FPS；`vit_base` 被切成 8 个 context，29 FPS。多 context 模型每次推理都要经 PCIe 换入各 context，吞吐受 PCIe 链路带宽影响。Hailo-8（26 TOPS）与 Hailo-10H 的计算机视觉性能相当（[CNX Software 评测](https://www.cnx-software.com/2026/01/20/raspberry-pi-ai-hat-2-review-a-40-tops-ai-accelerator-tested-with-computer-vision-llm-and-vlm-workloads/)）。
 
 Hailo-8 及其 M.2 模组（[芯片数据手册 Rev 1.9.2](https://hailo.ai/hailo-files/hailo-8-datasheet-en/)、[Mouser 商品页](https://www.mouser.co.il/ProductDetail/Hailo/HM218B1C2LAE?qs=KLj0QfLrw0GOBuJ%2Bj0roEA%3D%3D)）：
 
