@@ -160,8 +160,6 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
 4. **组件 o1 的余项。** Qwen2.5-0.5B 的自建路径，三个语言模型的自建 decode 图与端到端运行。它与第 1 项互不依赖，可以并行。
 
-5. **ConvNeXt-Pico 的编译试验。** 取 ConvNeXt-Pico，LayerNorm 改为 BatchNorm，GELU 改为 ReLU，按 384×384×6、stage 4 步长 1 导出，用 `trial_encoder.sh` 编译，看 context 数与帧率。若为单 context，再讨论权重的来源；若为多 context，就此排除。Hailo Model Zoo 的分类清单中没有 ConvNeXt，其在 Hailo-8 上的表现没有官方数字。
-
 ## 参考
 
 1. [Deploying an externally QAT-trained ONNX Q/DQ model on Hailo-8](https://community.hailo.ai/t/deploying-an-externally-qat-trained-onnx-q-dq-model-on-hailo-8/19782)，Hailo Community。
