@@ -168,12 +168,28 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
    | 步骤 | 内容 | 产出 |
    | --- | --- | --- |
-   | 1 | 在 PyTorch 中魔改两个模型：去分类头，输入 6 通道，stage 4 步长改为 1，导出 384×384 的 ONNX | 两个 ONNX；stage 4 是否加膨胀率 2 各出一版 |
+   | 1 | 在 PyTorch 中魔改两个模型：去分类头，输入 6 通道，stage 4 步长改为 1，导出 384×384 的 ONNX | 两个 ONNX |
    | 2 | 用组件 f 的脚本经 DFC 编译 | context 数、HEF 中的估计 FPS |
    | 3 | 在两块 Hailo-8 上实测 | 每卡每拍 2 幅时的吞吐与单帧时延，含 PCIe 往返 |
    | 4 | 量化质量 | 片上 token 相对浮点 token 的余弦相似度或信噪比 |
 
    去掉分类头之后没有 top-1 可算，量化质量直接在 token 上比较；校准集应换成接近机体相机画面的图像，Imagenette 只作临时替代。时延比吞吐更关键：编译结果若为多 context，每次推理都要切换 context，吞吐再高也不满足单拍的时延判据。
+
+   步骤 1 至 3 在不带历史帧的 3 通道输入下已有结果：
+
+   | 模型 | 输入 | 输出 | `--performance` | context 数 | 编译耗时 | FPS | 硬件时延 | 功耗 |
+   | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+   | 原 `fastvit_sa12`（参照） | 224×224×3 | 1000 类 | 是 | 1 | — | 1113.4 | 8.04 ms | 2.81 W |
+   | 魔改 `regnetx_1.6gf` | 384×384×3 | 24×24×912 | 是 | 1 | 9228 s（2 h 34 min） | 1013.6 | 3.34 ms | 5.12 W |
+   | 魔改 `fastvit_s12` | 384×384×3 | 24×24×512 | 是 | 4 | 26977 s（7 h 30 min） | 117.1 | 7.61 ms | 1.79 W |
+
+   两个魔改模型的权重为随机初始化，参数量均为 8.26 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到，不含主机一侧的 PCIe 往返。`regnetx_1.6gf` 为单 context，吞吐为判据的 8.4 倍；`fastvit_s12` 为 4 个 context，吞吐低于判据。二者的差别来自层的形态：`fastvit_s12` 的 ConvFFN 含 4 倍扩展，stage 4 不下采样之后在 24×24 的分辨率上出现 2048 通道的特征图；`regnetx_1.6gf` 的瓶颈比为 1，最宽处即输出的 912 通道。6 通道输入、含 PCIe 往返的单拍时延与步骤 4 尚未进行。复现命令如下，在 DFC 主机上运行，产物位于 `artifacts/p/encoder_<label>/`：
+
+   ```bash
+   src/components/p_fastvit_sa12_integer_replica/trial_encoder.sh regnet --model regnetx_1.6gf
+   src/components/p_fastvit_sa12_integer_replica/trial_encoder.sh s12 --model fastvit_s12
+   hailortcli benchmark artifacts/p/encoder_regnet/encoder.hef -t 15 --batch-size 1
+   ```
 
 2. **图像 token 的消费者。** 每拍 4 路 × 576 个 token 由哪个模型读取尚未定义。语言模型每块 128 token 的 prefill 为 64–101 ms（组件 o1），接不住 60 fps 的全部 token，需要一个融合或压缩环节，或者这些 token 直接进入策略一侧。
 
