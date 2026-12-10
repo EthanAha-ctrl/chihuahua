@@ -1,6 +1,6 @@
-# p：fastvit_sa12 整数模型复刻
+# p：regnetx_1.6gf 整数模型复刻
 
-**摘要** 本组件在 NVIDIA GPU 上复刻 `fastvit_sa12` 在 Hailo-8 上执行的量化整数模型，结构与片上模型逐层相同，并给出把整数参数送回 Hailo-8 的写回路径。编译产物来自组件 f。§1 说明参数上片的方法；§2 说明整数参照的执行条件；§3 自 DFC 位精确仿真器截取整数参数与中间张量，以 PyTorch 逐位复刻，并写成显式的 `nn.Module`；§4 把整数参数写回 HAR 并编译为 HEF。参数的训练不在本组件范围内。
+**摘要** 本组件的对象是图像 embedding 骨干在 Hailo-8 上执行的量化整数模型：在 NVIDIA GPU 上以 PyTorch 逐位复刻，结构与片上模型逐层相同，并给出把整数参数送回 Hailo-8 的写回路径。骨干为魔改的 `regnetx_1.6gf`，其选型与在 Hailo-8 上的实测见 §5。§1 至 §4 的方法在此前的骨干 `fastvit_sa12` 上建立并验证，编译产物来自组件 f：§1 说明参数上片的方法；§2 说明整数参照的执行条件；§3 自 DFC 位精确仿真器截取整数参数与中间张量，以 PyTorch 逐位复刻，并写成显式的 `nn.Module`；§4 把整数参数写回 HAR 并编译为 HEF。同一方法在 `regnetx_1.6gf` 上的截取、复刻与验证尚未进行，列于 §5。参数的训练不在本组件范围内。
 
 ## 1. 自训练整数参数上片的方法
 
@@ -22,7 +22,7 @@ HSim 的结果依赖执行设备与执行模式。以组件 f 的量化 HAR 与�
 
 此处「正确」指与 CPU batch 1 逐位相同；CPU 上多次运行结果确定。GPU 上的错误随 batch 增大而出现，形态与默认 CUDA stream 上的竞争一致，但具体成因就不知道了。另外，`SDK_QUANTIZED`（浮点模拟量化）与 HSim 的逐层相关系数自 0.998 逐层衰减至约 0.88；DFC 的 AdaRound 优化的是前者。因此本组件以 CPU eager 模式下的 HSim 为唯一整数参照，[capture.py](capture.py) 在检测到可见 GPU 时拒绝运行。
 
-## 3. 整数复刻（P1、P2）
+## 3. `fastvit_sa12` 的整数复刻
 
 ### 3.1 截取
 
@@ -106,7 +106,7 @@ kernel 与 bias 注册为不求梯度的整数参数，其余数组注册为 buf
 
 模块中可改且能上片的是 kernel 与 bias 的整数值。结构的改动无法经 writeback.py 上片，因为 HEF 的结构由 DFC 自 ONNX 编译得到。
 
-## 4. 整数参数写回（P3）
+## 4. `fastvit_sa12` 的整数参数写回
 
 ### 4.1 写回路径
 
@@ -160,11 +160,11 @@ $PY ../f_inference_engine_trial_compile/trial_compile.py --onnx $A/f/fastvit_sa1
 $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/fastvit_sa12.hef --control $A/f/fastvit_sa12_performance/fastvit_sa12.hef
 ```
 
-## 5. TODO
+## 5. 骨干改为 `regnetx_1.6gf`：选型与 TODO
 
-图像 embedding 的骨干已由 `fastvit_sa12` 改为两个候选：魔改的 `regnetx_1.6gf` 与 `fastvit_s12`。二者均去掉分类头，输入改为 384×384×6（当前帧与 1 帧历史按通道拼接），stage 4 的步长改为 1，输出 24×24 的 token 网格，dim 分别为 912 与 512，整个骨干留在两块 Hailo-8 上。以下事项按顺序排列。
+图像 embedding 的骨干已由 `fastvit_sa12` 改为魔改的 `regnetx_1.6gf`：去掉分类头，输入改为 384×384×6（当前帧与 1 帧历史按通道拼接），stage 4 的步长改为 1，输出 24×24 的 token 网格，dim 为 912，整个骨干留在两块 Hailo-8 上。选型的依据见第 1 项，另一个候选 `fastvit_s12` 已排除。以下事项按顺序排列。
 
-1. **评估两个魔改骨干在 Hailo-8 上的性能与 context 数。** 判据为每拍 16.7 ms 内两块卡各完成 2 幅，即每卡每秒 120 幅。
+1. **评估魔改骨干在 Hailo-8 上的性能与 context 数。** 候选为 `regnetx_1.6gf` 与 `fastvit_s12`，后者的 dim 为 512。判据为每拍 16.7 ms 内两块卡各完成 2 幅，即每卡每秒 120 幅。
 
    | 步骤 | 内容 | 产出 |
    | --- | --- | --- |
@@ -183,17 +183,17 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
    | 魔改 `regnetx_1.6gf` | 384×384×3 | 24×24×912 | 是 | 1 | 9228 s（2 h 34 min） | 1013.6 | 3.34 ms | 5.12 W |
    | 魔改 `fastvit_s12` | 384×384×3 | 24×24×512 | 是 | 4 | 26977 s（7 h 30 min） | 117.1 | 7.61 ms | 1.79 W |
 
-   两个魔改模型的权重为随机初始化，参数量均为 8.26 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到，不含主机一侧的 PCIe 往返。`regnetx_1.6gf` 为单 context，吞吐为判据的 8.4 倍；`fastvit_s12` 为 4 个 context，吞吐低于判据。二者的差别来自层的形态：`fastvit_s12` 的 ConvFFN 含 4 倍扩展，stage 4 不下采样之后在 24×24 的分辨率上出现 2048 通道的特征图；`regnetx_1.6gf` 的瓶颈比为 1，最宽处即输出的 912 通道。6 通道输入、含 PCIe 往返的单拍时延与步骤 4 尚未进行。复现命令如下，在 DFC 主机上运行，产物位于 `artifacts/p/encoder_<label>/`：
+   两个魔改模型的权重为随机初始化，参数量均为 8.26 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到，不含主机一侧的 PCIe 往返。`regnetx_1.6gf` 为单 context，吞吐为判据的 8.4 倍；`fastvit_s12` 为 4 个 context，吞吐低于判据。二者的差别来自层的形态：`fastvit_s12` 的 ConvFFN 含 4 倍扩展，stage 4 不下采样之后在 24×24 的分辨率上出现 2048 通道的特征图；`regnetx_1.6gf` 的瓶颈比为 1，最宽处即输出的 912 通道。据此选定 `regnetx_1.6gf`。余下的事项均针对它：6 通道输入的编译、含 PCIe 往返的单拍时延与步骤 4。复现命令如下，在 DFC 主机上运行，产物位于 `artifacts/p/encoder_<label>/`：
 
    ```bash
-   src/components/p_fastvit_sa12_integer_replica/trial_encoder.sh regnet --model regnetx_1.6gf
-   src/components/p_fastvit_sa12_integer_replica/trial_encoder.sh s12 --model fastvit_s12
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet --model regnetx_1.6gf
+   src/components/p_regnetx_integer_replica/trial_encoder.sh s12 --model fastvit_s12
    hailortcli benchmark artifacts/p/encoder_regnet/encoder.hef -t 15 --batch-size 1
    ```
 
 2. **图像 token 的消费者。** 每拍 4 路 × 576 个 token 由哪个模型读取尚未定义。语言模型每块 128 token 的 prefill 为 64–101 ms（组件 o1），接不住 60 fps 的全部 token，需要一个融合或压缩环节，或者这些 token 直接进入策略一侧。
 
-3. **本组件转向选定的骨干。** 第 1 项选出模型之后进行。若选 `fastvit_s12`，前三个阶段与 `fastvit_sa12` 结构相同，RepMixer 的算子语义可沿用，stage 4 须重新截取与验证；若选 `regnetx_1.6gf`，算子只有分组卷积与 ReLU，截取与验证从头进行。
+3. **本组件转向 `regnetx_1.6gf`。** 其算子只有分组卷积、1×1 卷积、逐元素相加与 ReLU，整数参数与中间张量的截取、逐位复刻与验证从头进行。
 
 4. **组件 o1 的余项。** Qwen2.5-0.5B 的自建路径，三个语言模型的自建 decode 图与端到端运行。它与第 1 项互不依赖，可以并行。
 

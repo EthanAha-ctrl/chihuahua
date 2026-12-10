@@ -37,7 +37,7 @@ Get parts ready:
 - m. Ultra low latency video transmission. See [video transmission list](vendor/components/video_transmission/lists.md).
 - n. Hardware HEIC encoding. Encode every frame of the video stream as a HEIC image, that is an intra-only HEVC frame at constant quality, with the hardware video encoder of the Snapdragon 8cx Gen 3 on the Q8B. The mainline Venus driver exposes this as the constant-quality bitrate mode of its HEVC encoder. Whether the kernel of the Q8B provides this path has not been checked.
 - o. Language models on the Hexagon NPU. Run small language models (Gemma 3 270M, LFM2.5-230M and Qwen2.5-0.5B) and an audio encoder on the Hexagon v68 NPU of a Qualcomm board through QNN, while leaving the CPU to the cerebellum MLP. Six parts: o1 profiling of tokens per second and time to first token, o2 moving the CPU load to the Adreno GPU, o3 an audio feature extractor such as the Whisper encoder, o4 a PyTorch or ONNX replica of the deployed model for quantization-aware training, o5 pretraining the models again on that replica, o6 two models of about 200M parameters deployed together. See [component o](src/components/o_hexagon_llm_profiling/README.md).
-- p. Integer replica of `fastvit_sa12` as it runs on the Hailo-8. Reimplement the quantized integer model that the Hailo-8 executes, with exactly the same structure, in PyTorch, `torch.fx` or ONNX, whichever form fits, so that it runs on an NVIDIA GPU. The replica is then trained with our own parameters while the structure stays unchanged, so that the trained model deploys to the Hailo-8. The compiled model comes from f.
+- p. Integer replica of the image embedding backbone, a modified `regnetx_1.6gf`, as it runs on the Hailo-8. Reimplement the quantized integer model that the Hailo-8 executes, with exactly the same structure, in PyTorch, `torch.fx` or ONNX, whichever form fits, so that it runs on an NVIDIA GPU. The replica is then trained with our own parameters while the structure stays unchanged, so that the trained model deploys to the Hailo-8. The method was established on `fastvit_sa12`, whose compiled model comes from f.
 
 Hardware on order, as of 2026-12-06. Selection and open items are in the [AI board list](vendor/components/ai_board/lists.md):
 
@@ -220,11 +220,11 @@ Dataflow of the low latency video path and the inference branch on the Radxa Dra
 
 ## Appendix: AI models and compute allocation
 
-AI models and processing tasks on the Radxa Dragon Q8B (Snapdragon 8cx Gen 3: four Cortex-X1 and four Cortex-A78 cores, Hexagon HTP, Adreno GPU, hardware video encoder) with two Hailo-8 modules, and the compute unit each one is assigned to. Sources: components [f](src/components/f_inference_engine_trial_compile/README.md), [n](src/components/n_hardware_heic_encoding/README.md), [o](src/components/o_hexagon_llm_profiling/README.md).
+AI models and processing tasks on the Radxa Dragon Q8B (Snapdragon 8cx Gen 3: four Cortex-X1 and four Cortex-A78 cores, Hexagon HTP, Adreno GPU, hardware video encoder) with two Hailo-8 modules, and the compute unit each one is assigned to. Sources: components [f](src/components/f_inference_engine_trial_compile/README.md), [n](src/components/n_hardware_heic_encoding/README.md), [o](src/components/o_hexagon_llm_profiling/README.md), [p](src/components/p_regnetx_integer_replica/README.md).
 
 | # | 模型或任务 | 算力单元 | 负载规格 | 现有依据 |
 | --- | --- | --- | --- | --- |
-| 1 | 图像 embedding 骨干，候选为魔改的 `regnetx_1.6gf` 与 `fastvit_s12`（去掉分类头，stage 4 步长改为 1） | 两块 Hailo-8 | 输入 384×384×6（当前帧与 1 帧历史按通道拼接），2 相机 × 2 视野，60 fps，即每秒 240 幅；输出 24×24 的 token 网格，dim 分别为 912 与 512 | Hailo Model Zoo v2.20.0：原版 `regnetx_1.6gf` 在 224×224 下单卡 2551 FPS；`fastvit_s12` 不在其中；两个魔改模型均未编译 |
+| 1 | 图像 embedding 骨干，魔改的 `regnetx_1.6gf`（去掉分类头，stage 4 步长改为 1） | 两块 Hailo-8 | 输入 384×384×6（当前帧与 1 帧历史按通道拼接），2 相机 × 2 视野，60 fps，即每秒 240 幅；输出 24×24 的 token 网格，dim 为 912 | [组件 p](src/components/p_regnetx_integer_replica/README.md) 第 5 节：384×384×3、随机权重下编译为单 context，单卡 1013.6 FPS，硬件时延 3.34 ms，5.12 W；另一候选 `fastvit_s12` 为 4 个 context、117.1 FPS，已排除；6 通道输入未编译 |
 | 2 | 语言模型，230M、270M、500M 三个候选 | Hexagon HTP | 每块 128 token 的 prefill 为 64–101 ms | 组件 o1（在 QCS6490 上测得） |
 | 3 | Moonshine 音频模型 | 单个 Cortex-A78 核，fp32 | 16 kHz 波形，输出 50 Hz、320 维 | 另一台工作站上的实测结论，记录未入库 |
 | 4 | 运动控制小脑 MLP | 单个 Cortex-X1 核，fp32 | 4 层、hidden 128，约 4 万次乘加 | 估算：每次 10–20 µs |

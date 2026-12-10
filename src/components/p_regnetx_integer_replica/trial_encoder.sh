@@ -4,7 +4,7 @@
 # host in the environment of component f. Any failed step stops the script.
 #
 # Usage:
-#   src/components/p_fastvit_sa12_integer_replica/trial_encoder.sh <label> [export_onnx.py options]
+#   src/components/p_regnetx_integer_replica/trial_encoder.sh <label> [export_onnx.py options]
 #   e.g. trial_encoder.sh s12 --model fastvit_s12
 #        trial_encoder.sh regnet --model regnetx_1.6gf
 #
