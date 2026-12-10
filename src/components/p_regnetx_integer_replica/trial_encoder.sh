@@ -7,6 +7,10 @@
 #   src/components/p_regnetx_integer_replica/trial_encoder.sh <label> [export_onnx.py options]
 #   e.g. trial_encoder.sh s12 --model fastvit_s12
 #        trial_encoder.sh regnet --model regnetx_1.6gf
+#        trial_encoder.sh regnet_zoo_6ch --model regnetx_1.6gf --in-channels 6 \
+#            --pretrained artifacts/p/regnetx_1.6gf.onnx
+# A relative --pretrained path is taken from the repository root. With --in-channels 6 every calibration sample is
+# one image repeated as both frames.
 #
 # Output: artifacts/p/encoder_<label>/ with export.log, optimize.log, compile.log, the HARs and, when the
 # compile succeeds, encoder.hef. An existing quantized HAR is reused.
@@ -17,10 +21,8 @@ fail() { echo "FATAL: $*" >&2; exit 1; }
 (( $# >= 1 )) || fail "usage: $0 <label> [export_onnx.py options]"
 label=$1; shift
 side=384
+channels=3
 args=("$@")
-for (( i = 0; i < ${#args[@]}; i++ )); do
-  if [[ "${args[i]}" == --input-side ]]; then side=${args[i+1]}; fi
-done
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
@@ -30,13 +32,21 @@ out="$repo/artifacts/p/encoder_$label"
 calib="$repo/artifacts/imagenette2-320"
 [[ -x "$python" ]] || fail "missing $python"
 [[ -d "$calib" ]] || fail "missing $calib; run download.sh --with-imagenette"
+for (( i = 0; i < ${#args[@]}; i++ )); do
+  case "${args[i]}" in
+    --input-side) side=${args[i+1]} ;;
+    --in-channels) channels=${args[i+1]} ;;
+    --pretrained) [[ "${args[i+1]}" == /* ]] || args[i+1]="$repo/${args[i+1]}" ;;
+  esac
+done
+(( channels % 3 == 0 )) || fail "--in-channels $channels is not a multiple of 3"
 mkdir -p "$out"
 cd "$here"
 
 common=(--onnx "$out/encoder.onnx" --alls "$out/encoder.trial.alls" --calib-dir "$calib"
-        --calib-count 64 --input-side "$side" --name encoder --out-dir "$out")
+        --calib-count 64 --input-side "$side" --frames "$(( channels / 3 ))" --name encoder --out-dir "$out")
 if [[ ! -f "$out/encoder.quantized.har" ]]; then
-  "$python" export_onnx.py --input-side "$side" "$@" --out "$out/encoder.onnx" > "$out/export.log" 2>&1 \
+  "$python" export_onnx.py --input-side "$side" "${args[@]}" --out "$out/encoder.onnx" > "$out/export.log" 2>&1 \
     || fail "export failed, see $out/export.log"
   "$python" "$f/trial_compile.py" "${common[@]}" --to-stage optimize > "$out/optimize.log" 2>&1 \
     || fail "parse or optimize failed, see $out/optimize.log"

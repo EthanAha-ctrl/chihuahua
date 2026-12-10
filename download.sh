@@ -18,20 +18,23 @@ say() {
 
 include_training=0
 include_hailo_fastvit=0
+include_hailo_regnetx=0
 include_hailo8_firmware=0
 include_imagenette=0
 for argument in "$@"; do
   case "$argument" in
     --with-mann-training) include_training=1 ;;
     --with-hailo-fastvit-sa12) include_hailo_fastvit=1 ;;
+    --with-hailo-regnetx-1.6gf) include_hailo_regnetx=1 ;;
     --with-hailo8-firmware) include_hailo8_firmware=1 ;;
     --with-imagenette) include_imagenette=1 ;;
     -h|--help)
-      say "用法: ./download.sh [--with-mann-training] [--with-hailo-fastvit-sa12] [--with-hailo8-firmware] [--with-imagenette]"
+      say "用法: ./download.sh [--with-mann-training] [--with-hailo-fastvit-sa12] [--with-hailo-regnetx-1.6gf] [--with-hailo8-firmware] [--with-imagenette]"
       say "支持 macOS 与 Linux。先应用 AI4AnimationPy 的 NumPy 2 兼容补丁；已应用时跳过，冲突时停止。"
       say "默认: 下载狗动捕 MotionCapture.zip（33.4 MB）到仓库 artifacts/。"
       say "--with-mann-training: 同时下载 MANN Input.txt 和 Output.txt（额外约 1.76 GB）。"
       say "--with-hailo-fastvit-sa12: 同时下载 Hailo Model Zoo 的 fastvit_sa12 预训练权重（42.9 MB，解压出 artifacts/f/fastvit_sa12.onnx）和 Hailo-8 预编译 HEF（10.8 MB）。"
+      say "--with-hailo-regnetx-1.6gf: 同时下载 Hailo Model Zoo 的 regnetx_1.6gf 预训练权重（34.4 MB，解压出 artifacts/p/regnetx_1.6gf.onnx）。"
       say "--with-hailo8-firmware: 同时下载 Hailo-8 固件 4.24.0（156 KB，校验 MD5）。"
       say "--with-imagenette: 同时下载 Imagenette2-320（341.7 MB，解压到 artifacts/imagenette2-320/）。"
       say "已有文件通过大小、MD5 或压缩包完整性检查后跳过；下载或检查失败立即停止。"
@@ -185,6 +188,32 @@ if (( include_hailo_fastvit )); then
     unzip -p "${destination_dir}/HAILO-fastvit_sa12-pretrained.zip" fastvit_sa12.onnx > "$partial_file" \
       || fail "解压失败: fastvit_sa12.onnx"
     (( $(file_bytes "$partial_file") == onnx_bytes )) || fail "解压所得 fastvit_sa12.onnx 大小不符（期望 $onnx_bytes 字节）"
+    mv -- "$partial_file" "$onnx_file"
+    partial_file=""
+    say "已解压: $onnx_file"
+  fi
+fi
+
+# Hailo Model Zoo v2.20.0, public S3 bucket; Content-Length verified on 2026-12-10.
+# Source:
+# https://github.com/hailo-ai/hailo_model_zoo/blob/v2.20.0/hailo_model_zoo/cfg/networks/regnetx_1.6gf.yaml
+if (( include_hailo_regnetx )); then
+  download_url "https://hailo-model-zoo.s3.eu-west-2.amazonaws.com/Classification/regnetx_1.6gf/pretrained/2021-07-11/regnetx_1.6gf.zip" \
+    HAILO-regnetx_1.6gf-pretrained.zip 34388323
+
+  # Component p reads the ONNX model at artifacts/p/regnetx_1.6gf.onnx.
+  onnx_file="${destination_dir}/p/regnetx_1.6gf.onnx"
+  onnx_bytes=36984026
+  if [[ -e "$onnx_file" ]]; then
+    [[ -f "$onnx_file" && ! -L "$onnx_file" ]] || fail "目标不是普通文件: $onnx_file"
+    (( $(file_bytes "$onnx_file") == onnx_bytes )) || fail "文件大小不符: $onnx_file（期望 $onnx_bytes 字节）"
+    say "已存在且检查通过，跳过: $onnx_file"
+  else
+    mkdir -p -- "${onnx_file%/*}"
+    partial_file=$(mktemp "${onnx_file}.part.XXXXXX")
+    unzip -p "${destination_dir}/HAILO-regnetx_1.6gf-pretrained.zip" RegNetX-1.6GF_dds_8gpu.onnx > "$partial_file" \
+      || fail "解压失败: RegNetX-1.6GF_dds_8gpu.onnx"
+    (( $(file_bytes "$partial_file") == onnx_bytes )) || fail "解压所得 RegNetX-1.6GF_dds_8gpu.onnx 大小不符（期望 $onnx_bytes 字节）"
     mv -- "$partial_file" "$onnx_file"
     partial_file=""
     say "已解压: $onnx_file"

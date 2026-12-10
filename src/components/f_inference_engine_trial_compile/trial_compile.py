@@ -39,7 +39,9 @@ CROP_FRACTION = 0.9
 PERFORMANCE_SCRIPT = "performance_param(compiler_optimization_level=max)"
 
 
-def load_calibration_set(calib_dir: Path, count: int, side: int, seed: int) -> np.ndarray:
+def load_calibration_set(calib_dir: Path, count: int, side: int, seed: int, frames: int = 1) -> np.ndarray:
+    """count center crops of side x side, RGB in [0, 255]. With frames > 1 every sample is one image repeated
+    frames times along the channel axis, for a network whose input stacks consecutive frames."""
     files = sorted(p for p in calib_dir.rglob("*") if p.suffix.lower() in {".jpeg", ".jpg", ".png"})
     if len(files) < count:
         raise SystemExit(f"calibration directory {calib_dir} holds {len(files)} images, {count} required")
@@ -54,7 +56,7 @@ def load_calibration_set(calib_dir: Path, count: int, side: int, seed: int) -> n
             image = image.resize((width, height), Image.BICUBIC)
             left, top = (width - side) // 2, (height - side) // 2
             images[index] = np.asarray(image.crop((left, top, left + side, top + side)), dtype=np.float32)
-    return images
+    return np.tile(images, (1, 1, 1, frames))
 
 
 def main() -> None:
@@ -67,6 +69,8 @@ def main() -> None:
     parser.add_argument("--hw-arch", default="hailo8")
     parser.add_argument("--input-side", type=int, default=224)
     parser.add_argument("--calib-count", type=int, default=1024)
+    parser.add_argument("--frames", type=int, default=1,
+                        help="frames stacked along the channel axis of the input; calibration repeats one image")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--from-stage", choices=STAGES, default="parse")
     parser.add_argument("--to-stage", choices=STAGES, default="compile")
@@ -101,7 +105,7 @@ def main() -> None:
         start = time.time()
         runner = ClientRunner(har=str(parsed_har), hw_arch=args.hw_arch)
         runner.load_model_script(str(args.alls))
-        calibration = load_calibration_set(args.calib_dir, args.calib_count, args.input_side, args.seed)
+        calibration = load_calibration_set(args.calib_dir, args.calib_count, args.input_side, args.seed, args.frames)
         print(f"[optimize] calibration set {calibration.shape}, range "
               f"[{calibration.min():.0f}, {calibration.max():.0f}]", flush=True)
         runner.optimize(calibration)

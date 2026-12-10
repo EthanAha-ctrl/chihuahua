@@ -224,7 +224,7 @@ AI models and processing tasks on the Radxa Dragon Q8B (Snapdragon 8cx Gen 3: fo
 
 | # | 模型或任务 | 算力单元 | 负载规格 | 现有依据 |
 | --- | --- | --- | --- | --- |
-| 1 | 图像 embedding 骨干，魔改的 `regnetx_1.6gf`（去掉分类头，stage 4 步长改为 1） | 两块 Hailo-8 | 输入 384×384×6（当前帧与 1 帧历史按通道拼接），2 相机 × 2 视野，60 fps，即每秒 240 幅；输出 24×24 的 token 网格，dim 为 912 | [组件 p](src/components/p_regnetx_integer_replica/README.md) 第 5 节：384×384×3、随机权重下编译为单 context，单卡 1013.6 FPS，硬件时延 3.34 ms，5.12 W；另一候选 `fastvit_s12` 为 4 个 context、117.1 FPS，已排除；6 通道输入未编译 |
+| 1 | 图像 embedding 骨干，魔改的 `regnetx_1.6gf`（去掉分类头，stage 4 步长改为 1） | 两块 Hailo-8 | 输入 384×384×6（当前帧与 1 帧历史按通道拼接），2 相机 × 2 视野，60 fps，即每秒 240 幅；输出 24×24 的 token 网格，dim 为 912 | [组件 p](src/components/p_regnetx_integer_replica/README.md) 第 5 节：384×384×6、Model Zoo 权重下编译为单 context，单卡 1087.2 FPS（含主机传输 949.8 FPS），硬件时延 3.21 ms，4.76 W；另一候选 `fastvit_s12` 为 4 个 context、117.1 FPS，已排除；含 PCIe 往返的单拍时延与量化质量未测 |
 | 2 | 语言模型，230M、270M、500M 三个候选 | Hexagon HTP | 每块 128 token 的 prefill 为 64–101 ms | 组件 o1（在 QCS6490 上测得） |
 | 3 | Moonshine 音频模型 | 单个 Cortex-A78 核，fp32 | 16 kHz 波形，输出 50 Hz、320 维 | 另一台工作站上的实测结论，记录未入库 |
 | 4 | 运动控制小脑 MLP | 单个 Cortex-X1 核，fp32 | 4 层、hidden 128，约 4 万次乘加 | 估算：每次 10–20 µs |

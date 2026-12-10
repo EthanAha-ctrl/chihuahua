@@ -162,7 +162,9 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
 ## 5. 骨干改为 `regnetx_1.6gf`：选型与 TODO
 
-图像 embedding 的骨干已由 `fastvit_sa12` 改为魔改的 `regnetx_1.6gf`：去掉分类头，输入改为 384×384×6（当前帧与 1 帧历史按通道拼接），stage 4 的步长改为 1，输出 24×24 的 token 网格，dim 为 912，整个骨干留在两块 Hailo-8 上。选型的依据见第 1 项，另一个候选 `fastvit_s12` 已排除。以下事项按顺序排列。
+图像 embedding 的骨干已由 `fastvit_sa12` 改为魔改的 `regnetx_1.6gf`：去掉分类头，输入改为 384×384×6（当前帧与 1 帧历史按通道拼接），stage 4 的步长改为 1，输出 24×24 的 token 网格，dim 为 912，整个骨干留在两块 Hailo-8 上。选型的依据见第 1 项，另一个候选 `fastvit_s12` 已排除。结构见下图，由 `draw_network.py` 自 `float_regnet.py` 的前向形状生成。以下事项按顺序排列。
+
+![regnetx_1.6gf encoder](../../../docs/p_regnetx_encoder.png)
 
 1. **评估魔改骨干在 Hailo-8 上的性能与 context 数。** 候选为 `regnetx_1.6gf` 与 `fastvit_s12`，后者的 dim 为 512。判据为每拍 16.7 ms 内两块卡各完成 2 幅，即每卡每秒 120 幅。
 
@@ -175,20 +177,27 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
    去掉分类头之后没有 top-1 可算，量化质量直接在 token 上比较；校准集应换成接近机体相机画面的图像，Imagenette 只作临时替代。时延比吞吐更关键：编译结果若为多 context，每次推理都要切换 context，吞吐再高也不满足单拍的时延判据。
 
-   步骤 1 至 3 在不带历史帧的 3 通道输入下已有结果：
+   步骤 1 至 3 的结果如下，编译均带 `--performance`：
 
-   | 模型 | 输入 | 输出 | `--performance` | context 数 | 编译耗时 | FPS | 硬件时延 | 功耗 |
-   | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-   | 原 `fastvit_sa12`（参照） | 224×224×3 | 1000 类 | 是 | 1 | — | 1113.4 | 8.04 ms | 2.81 W |
-   | 魔改 `regnetx_1.6gf` | 384×384×3 | 24×24×912 | 是 | 1 | 9228 s（2 h 34 min） | 1013.6 | 3.34 ms | 5.12 W |
-   | 魔改 `fastvit_s12` | 384×384×3 | 24×24×512 | 是 | 4 | 26977 s（7 h 30 min） | 117.1 | 7.61 ms | 1.79 W |
+   | 模型 | 输入 | 输出 | 权重 | context 数 | 编译耗时 | FPS（hw_only） | FPS（streaming） | 硬件时延 | 功耗 |
+   | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+   | 原 `fastvit_sa12`（参照） | 224×224×3 | 1000 类 | Model Zoo | 1 | — | 1113.4 | — | 8.04 ms | 2.81 W |
+   | 魔改 `fastvit_s12` | 384×384×3 | 24×24×512 | 随机 | 4 | 26977 s（7 h 30 min） | 117.1 | 117.0 | 7.61 ms | 1.79 W |
+   | 魔改 `regnetx_1.6gf` | 384×384×3 | 24×24×912 | 随机 | 1 | 9228 s（2 h 34 min） | 1013.6 | 1013.6 | 3.34 ms | 5.12 W |
+   | 魔改 `regnetx_1.6gf` | 384×384×6 | 24×24×912 | Model Zoo | 1 | 460 s | 1087.2 | 949.8 | 3.21 ms | 4.76 W |
 
-   两个魔改模型的权重为随机初始化，参数量均为 8.26 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到，不含主机一侧的 PCIe 往返。`regnetx_1.6gf` 为单 context，吞吐为判据的 8.4 倍；`fastvit_s12` 为 4 个 context，吞吐低于判据。二者的差别来自层的形态：`fastvit_s12` 的 ConvFFN 含 4 倍扩展，stage 4 不下采样之后在 24×24 的分辨率上出现 2048 通道的特征图；`regnetx_1.6gf` 的瓶颈比为 1，最宽处即输出的 912 通道。据此选定 `regnetx_1.6gf`。余下的事项均针对它：6 通道输入的编译、含 PCIe 往返的单拍时延与步骤 4。复现命令如下，在 DFC 主机上运行，产物位于 `artifacts/p/encoder_<label>/`：
+   两个魔改模型的参数量均为 8.26 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到；hw_only 不含主机一侧的数据传输，streaming 含之。`regnetx_1.6gf` 为单 context，吞吐为判据的 8.4 倍；`fastvit_s12` 为 4 个 context，吞吐低于判据。二者的差别来自层的形态：`fastvit_s12` 的 ConvFFN 含 4 倍扩展，stage 4 不下采样之后在 24×24 的分辨率上出现 2048 通道的特征图；`regnetx_1.6gf` 的瓶颈比为 1，最宽处即输出的 912 通道。据此选定 `regnetx_1.6gf`。
+
+   最后一行为设计规格下的输入：当前帧与前一帧沿通道拼接，当前帧在前。6 通道的第一层等同于时间深度为 2 的 3D 卷积作用于两帧。权重取自 Hailo Model Zoo v2.20.0 的 `regnetx_1.6gf`（pycls，ImageNet），batch norm 折叠进卷积；第一层的核复制到两帧并各除以 2，使两帧相同时的输出等于 3 通道网络。`export_onnx.py` 在导出前做两项检查：主干恢复 stage 4 的步长 2 并接上分类头，在 224×224 上与 Model Zoo 的 ONNX 比较 logits，最大差 4.5×10⁻⁶；两帧相同时与 3 通道网络比较输出，最大差 3.6×10⁻¹⁴。Imagenette 为静态图像，每个校准样本的两帧相同。该 HEF 在第二块 Hailo-8 上的结果为 1087.2、959.6 FPS，3.20 ms，4.79 W。6 通道下 streaming 低于 hw_only 约 12%，3 通道下二者相等；每帧输入的数据量由 442 KB 增至 885 KB，但是差距来自主机 CPU 还是 PCIe 就不知道了。装入 Model Zoo 权重后编译耗时由 9228 s 降至 460 s，其间没有布局超时，原因未查明。
+
+   余下的事项：含 PCIe 往返的单拍时延、以真实相邻帧校准，以及步骤 4。复现命令如下，在 DFC 主机上运行，产物位于 `artifacts/p/encoder_<label>/`：
 
    ```bash
+   ./download.sh --with-hailo-regnetx-1.6gf --with-imagenette
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch --model regnetx_1.6gf --in-channels 6 \n       --pretrained artifacts/p/regnetx_1.6gf.onnx
    src/components/p_regnetx_integer_replica/trial_encoder.sh regnet --model regnetx_1.6gf
    src/components/p_regnetx_integer_replica/trial_encoder.sh s12 --model fastvit_s12
-   hailortcli benchmark artifacts/p/encoder_regnet/encoder.hef -t 15 --batch-size 1
+   hailortcli benchmark artifacts/p/encoder_regnet_zoo_6ch/encoder.hef -t 15 --batch-size 1
    ```
 
 2. **图像 token 的消费者。** 每拍 4 路 × 576 个 token 由哪个模型读取尚未定义。语言模型每块 128 token 的 prefill 为 64–101 ms（组件 o1），接不住 60 fps 的全部 token，需要一个融合或压缩环节，或者这些 token 直接进入策略一侧。

@@ -1,0 +1,160 @@
+"""Draw the token-grid encoder built on regnetx_1.6gf as a block diagram.
+
+The shapes in the figure are read from RegNetXEncoder by a forward pass, so the figure follows float_regnet.py.
+
+    python draw_network.py --out ../../../docs/p_regnetx_encoder.png
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import torch
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+
+from float_regnet import GROUP_WIDTH, STAGE_BLOCKS, STAGE_CHANNELS, STEM_CHANNELS, RegNetXEncoder
+
+INK, MUTED, EDGE = "#1f2933", "#6b7785", "#9aa5b1"
+FILL = {"io": "#eef2f6", "stem": "#e3f1e8", "stage": "#e1ecf9", "changed": "#fde9d2", "removed": "#f4f5f7",
+        "op": "#ffffff", "add": "#f3e8fb"}
+ACCENT = "#c2570c"
+
+
+def box(ax, x, y, w, h, text, fill, edge=EDGE, size=10.5, weight="normal", color=INK, style="-"):
+    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=0.12", linewidth=1.2,
+                                edgecolor=edge, facecolor=fill, linestyle=style))
+    ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=size, color=color, weight=weight,
+            linespacing=1.35)
+
+
+def arrow(ax, start, end, color=INK, style="-", rad=0.0):
+    ax.add_patch(FancyArrowPatch(start, end, arrowstyle="-|>", mutation_scale=13, linewidth=1.3, color=color,
+                                 linestyle=style, connectionstyle=f"arc3,rad={rad}", shrinkA=0, shrinkB=0))
+
+
+def shapes(side: int, in_channels: int) -> list[tuple[int, int, int]]:
+    """(H, W, C) after the stem and after each stage."""
+    model = RegNetXEncoder(in_channels=in_channels).eval()
+    x = torch.zeros(1, in_channels, side, side)
+    out = []
+    with torch.no_grad():
+        for module in (model.stem, model.stage1, model.stage2, model.stage3, model.stage4):
+            x = module(x)
+            out.append((x.shape[2], x.shape[3], x.shape[1]))
+    return out
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--input-side", type=int, default=384)
+    parser.add_argument("--in-channels", type=int, default=6, choices=(3, 6))
+    args = parser.parse_args()
+    side, cin = args.input_side, args.in_channels
+    stem, s1, s2, s3, s4 = shapes(side, cin)
+    dims = lambda s: f"{s[0]}×{s[1]}×{s[2]}"  # noqa: E731
+
+    fig, ax = plt.subplots(figsize=(16.6, 12.4), dpi=150)
+    ax.set_xlim(0, 16.6)
+    ax.set_ylim(0, 12.4)
+    ax.axis("off")
+    fig.patch.set_facecolor("white")
+    ax.text(0.35, 11.95, "Image embedding backbone: regnetx_1.6gf with stage 4 at stride 1, classifier removed",
+            fontsize=15, weight="bold", color=INK, va="center")
+    ax.text(0.35, 11.52, "left: the trunk as it runs on one Hailo-8        right: the X block every stage is made of",
+            fontsize=10.5, color=MUTED, va="center")
+
+    # ---- trunk -----------------------------------------------------------------------------------------------
+    x0, w, h = 1.1, 6.4, 0.86
+    frames = "current frame RGB + previous frame RGB" if cin == 6 else "one frame RGB"
+    rows = [
+        ("io", f"input  {side}×{side}×{cin}\n{frames}, uint8", None),
+        ("stem", "normalization on chip\n(x − mean) / std per channel", f"{side}×{side}×{cin}"),
+        ("stem", f"stem   conv 3×3, stride 2, {STEM_CHANNELS} channels, ReLU", dims(stem)),
+        ("stage", f"stage 1   {STAGE_BLOCKS[0]} X blocks, width {STAGE_CHANNELS[0]}, stride 2", dims(s1)),
+        ("stage", f"stage 2   {STAGE_BLOCKS[1]} X blocks, width {STAGE_CHANNELS[1]}, stride 2", dims(s2)),
+        ("stage", f"stage 3   {STAGE_BLOCKS[2]} X blocks, width {STAGE_CHANNELS[2]}, stride 2", dims(s3)),
+        ("changed", f"stage 4   {STAGE_BLOCKS[3]} X blocks, width {STAGE_CHANNELS[3]}, stride 1", dims(s4)),
+        ("io", f"output  {s4[0]}×{s4[1]} grid = {s4[0] * s4[1]} tokens of {s4[2]} dimensions, uint8", None),
+    ]
+    top, gap = 10.25, 1.17
+    ys = [top - i * gap for i in range(len(rows))]
+    for (kind, text, _), y in zip(rows, ys):
+        box(ax, x0, y, w, h, text, FILL[kind], edge=ACCENT if kind == "changed" else EDGE,
+            weight="bold" if kind in ("io", "changed") else "normal")
+    for i in range(len(rows) - 1):
+        arrow(ax, (x0 + w / 2, ys[i]), (x0 + w / 2, ys[i + 1] + h))
+        label = rows[i + 1][2]
+        if label and i + 2 < len(rows):
+            ax.text(x0 + w / 2 + 0.14, ys[i + 1] - (gap - h) / 2, label, fontsize=9.5, color=MUTED, va="center",
+                    bbox=dict(facecolor="white", edgecolor="none", pad=1.5))
+    ax.text(x0 + w + 0.42, ys[6] + h / 2, "was stride 2\n(12×12 grid)", fontsize=9.5, color=ACCENT, va="center")
+
+    # chip boundary around normalization .. stage 4
+    ax.add_patch(FancyBboxPatch((x0 - 0.3, ys[6] - 0.07), w + 0.6, ys[1] + h - ys[6] + 0.23,
+                                boxstyle="round,pad=0,rounding_size=0.2", linewidth=1.4, edgecolor="#3b6fb6",
+                                facecolor="none", linestyle=(0, (6, 4))))
+    ax.text(x0 - 0.55, (ys[1] + h + ys[6]) / 2, "Hailo-8", fontsize=11.5, color="#3b6fb6", weight="bold",
+            rotation=90, ha="center", va="center")
+
+    # removed head
+    hy = ys[7] - 1.25
+    box(ax, x0, hy, w, 0.7, "removed:  global average pool  →  fully connected, 1000 classes", FILL["removed"],
+        edge=EDGE, color=MUTED, style=(0, (4, 3)), size=10)
+
+    # ---- X block ---------------------------------------------------------------------------------------------
+    bx, bw, bh = 11.3, 4.2, 0.74
+    ax.text(bx - 2.9, 11.0, "X block   (width w, stride s, bottleneck ratio 1)", fontsize=12.5, weight="bold",
+            color=INK, va="center")
+    ops = [
+        ("op", "conv 1×1,  w channels"),
+        ("op", "ReLU"),
+        ("op", f"grouped conv 3×3,  stride s\ngroups = w / {GROUP_WIDTH}"),
+        ("op", "ReLU"),
+        ("op", "conv 1×1,  w channels"),
+        ("add", "add"),
+        ("op", "ReLU"),
+    ]
+    oy = [9.25 - i * 1.02 for i in range(len(ops))]
+    in_y = 10.55
+    ax.text(bx + bw / 2, in_y, "x", fontsize=12, ha="center", va="center", color=INK, style="italic")
+    arrow(ax, (bx + bw / 2, in_y - 0.14), (bx + bw / 2, oy[0] + bh))
+    for (kind, text), y in zip(ops, oy):
+        box(ax, bx, y, bw, bh, text, FILL[kind], size=10.5)
+    for i in range(len(ops) - 1):
+        arrow(ax, (bx + bw / 2, oy[i]), (bx + bw / 2, oy[i + 1] + bh))
+    arrow(ax, (bx + bw / 2, oy[-1]), (bx + bw / 2, oy[-1] - 0.42))
+    # shortcut
+    sx = bx - 1.8
+    split_y = in_y - 0.32
+    ax.plot([bx + bw / 2, sx], [split_y, split_y], color=INK, linewidth=1.3)
+    sb_y = (oy[1] + oy[3]) / 2
+    ax.plot([sx, sx], [split_y, sb_y + 1.0], color=INK, linewidth=1.3)
+    box(ax, sx - 1.05, sb_y - 0.1, 2.1, 1.1, "shortcut\nfirst block of a stage:\nconv 1×1, stride s\nlater blocks: identity", "#ffffff", size=9)
+    ax.plot([sx, sx], [sb_y - 0.1, oy[5] + bh / 2], color=INK, linewidth=1.3)
+    arrow(ax, (sx, oy[5] + bh / 2), (bx, oy[5] + bh / 2))
+
+    notes = [
+        "Batch norms are folded into the convolutions.",
+        "Only the first block of a stage changes width and carries the stride.",
+        f"Group width {GROUP_WIDTH}: groups = " + ", ".join(f"{c // GROUP_WIDTH}" for c in STAGE_CHANNELS)
+        + " in stages 1 to 4.",
+        "Layer types on the chip: convolution, grouped convolution, add, ReLU.",
+    ]
+    if cin == 6:
+        notes.append("First layer over 6 channels = 3D convolution of temporal depth 2 over two frames.")
+    for i, note in enumerate(notes):
+        ax.text(8.3, 1.95 - i * 0.36, "•  " + note, fontsize=10, color=INK, va="center")
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(args.out, facecolor="white", bbox_inches="tight", pad_inches=0.25)
+    print(f"[draw] {args.out}")
+
+
+if __name__ == "__main__":
+    main()
