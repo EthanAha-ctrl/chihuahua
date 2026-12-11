@@ -118,7 +118,7 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
 ## 5. 骨干改为 `regnetx_1.6gf`：选型与 TODO
 
-图像 embedding 的骨干为魔改的 `regnetx_1.6gf`：去掉分类头，输入改为 384×384×6（当前帧与 1 帧历史按通道拼接），stage 4 的步长改为 1，输出 24×24 的 token 网格，dim 为 912，整个骨干留在两块 Hailo-8 上。选型的依据见第 1 项。结构见下图，由 `draw_network.py` 自 `float_regnet.py` 的前向形状生成。以下事项按顺序排列。
+图像 embedding 的骨干为魔改的 `regnetx_1.6gf`：去掉分类头，输入改为 384×384×6（当前帧与 1 帧历史按通道拼接），stage 4 的步长改为 1，输出 24×24 的 token 网格，dim 为 912，整个骨干留在两块 Hailo-8 上。选型的依据见第 1 项。结构见下图，由 `draw_network.py --input-side 768 --project 640` 自 `float_regnet.py` 的前向形状生成；图中画的是第 1 项试过的上界配置，即 768×768×6 输入并在 stage 4 之后加 912→640 的投影，输出 48×48 的网格。以下事项按顺序排列。
 
 ![regnetx_1.6gf encoder](../../../docs/p_regnetx_encoder.png)
 

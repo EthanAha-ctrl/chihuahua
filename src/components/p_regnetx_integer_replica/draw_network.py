@@ -2,7 +2,7 @@
 
 The shapes in the figure are read from RegNetXEncoder by a forward pass, so the figure follows float_regnet.py.
 
-    python draw_network.py --out ../../../docs/p_regnetx_encoder.png
+    python draw_network.py --input-side 768 --project 640 --out ../../../docs/p_regnetx_encoder.png
 """
 
 from __future__ import annotations
@@ -37,13 +37,15 @@ def arrow(ax, start, end, color=INK, style="-", rad=0.0):
                                  linestyle=style, connectionstyle=f"arc3,rad={rad}", shrinkA=0, shrinkB=0))
 
 
-def shapes(side: int, in_channels: int) -> list[tuple[int, int, int]]:
-    """(H, W, C) after the stem and after each stage."""
-    model = RegNetXEncoder(in_channels=in_channels).eval()
+def shapes(side: int, in_channels: int, project: int) -> list[tuple[int, int, int]]:
+    """(H, W, C) after the stem, after each stage and, with a projection, after it."""
+    model = RegNetXEncoder(in_channels=in_channels, project=project).eval()
     x = torch.zeros(1, in_channels, side, side)
     out = []
     with torch.no_grad():
-        for module in (model.stem, model.stage1, model.stage2, model.stage3, model.stage4):
+        for module in (model.stem, model.stage1, model.stage2, model.stage3, model.stage4, model.projection):
+            if module is None:
+                continue
             x = module(x)
             out.append((x.shape[2], x.shape[3], x.shape[1]))
     return out
@@ -54,9 +56,11 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--input-side", type=int, default=384)
     parser.add_argument("--in-channels", type=int, default=6, choices=(3, 6))
+    parser.add_argument("--project", type=int, default=0, help="width of the projection after stage 4; 0 for none")
     args = parser.parse_args()
     side, cin = args.input_side, args.in_channels
-    stem, s1, s2, s3, s4 = shapes(side, cin)
+    stem, s1, s2, s3, s4, *projected = shapes(side, cin, args.project)
+    last = projected[0] if projected else s4
     dims = lambda s: f"{s[0]}×{s[1]}×{s[2]}"  # noqa: E731
 
     fig, ax = plt.subplots(figsize=(16.6, 12.4), dpi=150)
@@ -64,7 +68,8 @@ def main() -> None:
     ax.set_ylim(0, 12.4)
     ax.axis("off")
     fig.patch.set_facecolor("white")
-    ax.text(0.35, 11.95, "Image embedding backbone: regnetx_1.6gf with stage 4 at stride 1, classifier removed",
+    ax.text(0.35, 11.95, "Image embedding backbone: regnetx_1.6gf with stage 4 at stride 1, classifier removed"
+            + (f", projection to {args.project}" if args.project else ""),
             fontsize=15, weight="bold", color=INK, va="center")
     ax.text(0.35, 11.52, "left: the trunk as it runs on one Hailo-8        right: the X block every stage is made of",
             fontsize=10.5, color=MUTED, va="center")
@@ -80,9 +85,12 @@ def main() -> None:
         ("stage", f"stage 2   {STAGE_BLOCKS[1]} X blocks, width {STAGE_CHANNELS[1]}, stride 2", dims(s2)),
         ("stage", f"stage 3   {STAGE_BLOCKS[2]} X blocks, width {STAGE_CHANNELS[2]}, stride 2", dims(s3)),
         ("changed", f"stage 4   {STAGE_BLOCKS[3]} X blocks, width {STAGE_CHANNELS[3]}, stride 1", dims(s4)),
-        ("io", f"output  {s4[0]}×{s4[1]} grid = {s4[0] * s4[1]} tokens of {s4[2]} dimensions, uint8", None),
     ]
-    top, gap = 10.25, 1.17
+    if projected:
+        rows.append(("changed", f"projection   conv 1×1, {s4[2]} → {last[2]} channels, no activation", dims(last)))
+    chip_end = len(rows) - 1
+    rows.append(("io", f"output  {last[0]}×{last[1]} grid = {last[0] * last[1]} tokens of {last[2]} dimensions, uint8", None))
+    top, gap = 10.25, 1.17 if not projected else 1.06
     ys = [top - i * gap for i in range(len(rows))]
     for (kind, text, _), y in zip(rows, ys):
         box(ax, x0, y, w, h, text, FILL[kind], edge=ACCENT if kind == "changed" else EDGE,
@@ -93,17 +101,19 @@ def main() -> None:
         if label and i + 2 < len(rows):
             ax.text(x0 + w / 2 + 0.14, ys[i + 1] - (gap - h) / 2, label, fontsize=9.5, color=MUTED, va="center",
                     bbox=dict(facecolor="white", edgecolor="none", pad=1.5))
-    ax.text(x0 + w + 0.42, ys[6] + h / 2, "was stride 2\n(12×12 grid)", fontsize=9.5, color=ACCENT, va="center")
+    ax.text(x0 + w + 0.42, ys[6] + h / 2, f"was stride 2\n({s3[0] // 2}×{s3[1] // 2} grid)", fontsize=9.5, color=ACCENT, va="center")
+    if projected:
+        ax.text(x0 + w + 0.42, ys[7] + h / 2, "added\n(random weights)", fontsize=9.5, color=ACCENT, va="center")
 
-    # chip boundary around normalization .. stage 4
-    ax.add_patch(FancyBboxPatch((x0 - 0.3, ys[6] - 0.07), w + 0.6, ys[1] + h - ys[6] + 0.23,
+    # chip boundary around normalization .. last layer on the chip
+    ax.add_patch(FancyBboxPatch((x0 - 0.3, ys[chip_end] - 0.07), w + 0.6, ys[1] + h - ys[chip_end] + 0.23,
                                 boxstyle="round,pad=0,rounding_size=0.2", linewidth=1.4, edgecolor="#3b6fb6",
                                 facecolor="none", linestyle=(0, (6, 4))))
-    ax.text(x0 - 0.55, (ys[1] + h + ys[6]) / 2, "Hailo-8", fontsize=11.5, color="#3b6fb6", weight="bold",
+    ax.text(x0 - 0.55, (ys[1] + h + ys[chip_end]) / 2, "Hailo-8", fontsize=11.5, color="#3b6fb6", weight="bold",
             rotation=90, ha="center", va="center")
 
     # removed head
-    hy = ys[7] - 1.25
+    hy = ys[-1] - (1.25 if not projected else 1.0)
     box(ax, x0, hy, w, 0.7, "removed:  global average pool  →  fully connected, 1000 classes", FILL["removed"],
         edge=EDGE, color=MUTED, style=(0, (4, 3)), size=10)
 
