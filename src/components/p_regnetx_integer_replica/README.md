@@ -142,14 +142,17 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
    | 魔改 `regnetx_1.6gf` | 512×512×6 | 32×32×912 | Model Zoo | 1 | 10638 s（2 h 57 min） | 538.2 | 528.5 | 5.03 ms | 4.72 W |
    | 魔改 `regnetx_1.6gf` | 768×768×6 | 48×48×912 | Model Zoo | 1 | 10656 s（2 h 58 min） | 235.5 | 234.3 | 9.06 ms | 4.57 W |
    | 魔改 `regnetx_1.6gf`，加 912→640 投影 | 768×768×6 | 48×48×640 | Model Zoo，投影随机 | 1 | 12401 s（3 h 27 min） | 209.5 | 208.5 | 10.06 ms | 4.39 W |
+   | 魔改 `regnetx_1.6gf`，加 912→1280 的头 | 768×768×6 | 48×48×1280 | Model Zoo，头随机 | 1 | 13703 s（3 h 48 min） | 209.5 | 208.6 | 10.14 ms | 4.42 W |
 
-   模型的参数量为 8.26 M，加投影后为 8.84 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到；hw_only 不含主机一侧的数据传输，streaming 含之。各行均为单 context，context 数由 `hailortcli parse-hef` 读出；384×384 的两行吞吐为判据的 8 倍以上。此前评估过的另一候选 `fastvit_s12` 在同一输入规格下编译为 4 个 context，117.1 FPS，不满足判据，已排除。
+   模型的参数量为 8.26 M，加 640 的投影后为 8.84 M，头为 1280 时为 9.42 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到；hw_only 不含主机一侧的数据传输，streaming 含之。各行均为单 context，context 数由 `hailortcli parse-hef` 读出；384×384 的两行吞吐为判据的 8 倍以上。此前评估过的另一候选 `fastvit_s12` 在同一输入规格下编译为 4 个 context，117.1 FPS，不满足判据，已排除。
 
    第二行为设计规格下的输入：当前帧与前一帧沿通道拼接，当前帧在前。6 通道的第一层等同于时间深度为 2 的 3D 卷积作用于两帧。权重取自 Hailo Model Zoo v2.20.0 的 `regnetx_1.6gf`（pycls，ImageNet），batch norm 折叠进卷积；第一层的核复制到两帧并各除以 2，使两帧相同时的输出等于 3 通道网络。`export_onnx.py` 在导出前做两项检查：主干恢复 stage 4 的步长 2 并接上分类头，在 224×224 上与 Model Zoo 的 ONNX 比较 logits，最大差 4.5×10⁻⁶；两帧相同时与 3 通道网络比较输出，最大差 3.6×10⁻¹⁴。Imagenette 为静态图像，每个校准样本的两帧相同。该 HEF 在第二块 Hailo-8 上的结果为 1087.2、959.6 FPS，3.20 ms，4.79 W。6 通道下 streaming 低于 hw_only 约 12%，3 通道下二者相等；每帧输入的数据量由 442 KB 增至 885 KB，但是差距来自主机 CPU 还是 PCIe 就不知道了。装入 Model Zoo 权重后编译耗时由 9228 s 降至 460 s，其间没有布局超时，原因未查明。
 
    第三、四行把输入边长提高到 512 与 768，其余设定不变。768×768 仍为单 context，是本组件试过的分辨率上界；吞吐随像素数下降，384 至 768 像素数为 4 倍，吞吐为 1/4.6，235.5 FPS 约为判据的 2 倍。两个分辨率的编译各做了 19 次单 context 尝试，其中 14 次布局超时，耗时近 3 小时，384×384 则一次通过；二者并行编译，耗时相近是否出于互相拖慢就不知道了。
 
-   最后一行在 stage 4 之后加一个 1×1 卷积，不带激活，即把每个 token 由 912 维映到 640 维的投影矩阵；640 为 Gemma 3 270M 的 `hidden_size`。投影没有预训练权重，取随机初始化。加投影后仍为单 context，吞吐降 11%，硬件时延增加 1.0 ms；编译为 19 次尝试、15 次超时。输出的数据量由每帧 2.10 MB 降至 1.47 MB，但是 768×768 下 streaming 与 hw_only 本已相等，吞吐没有因此提高。片上输出为 uint8，主机一侧还需按其 scale 与 zero point 换算到语言模型的数值域。768×768 下每拍每卡 2 幅的硬件时延合计约 20 ms（带投影）与 18 ms（不带），超过 16.7 ms 的一拍；吞吐口径下两幅为 9.5 ms 与 8.5 ms。二者的差别来自流水：时延是单幅自进入至输出的时间，吞吐是相邻两幅输出的间隔。单拍判据取哪一个口径，要由含 PCIe 往返的实测确定。
+   第五行在 stage 4 之后加一个 1×1 卷积，不带激活，即把每个 token 由 912 维映到 640 维的投影矩阵；640 为 Gemma 3 270M 的 `hidden_size`。投影没有预训练权重，取随机初始化。加投影后仍为单 context，吞吐降 11%，硬件时延增加 1.0 ms；编译为 19 次尝试、15 次超时。输出的数据量由每帧 2.10 MB 降至 1.47 MB，但是 768×768 下 streaming 与 hw_only 本已相等，吞吐没有因此提高。片上输出为 uint8，主机一侧还需按其 scale 与 zero point 换算到语言模型的数值域。768×768 下每拍每卡 2 幅的硬件时延合计约 20 ms（带投影）与 18 ms（不带），超过 16.7 ms 的一拍；吞吐口径下两幅为 9.5 ms 与 8.5 ms。二者的差别来自流水：时延是单幅自进入至输出的时间，吞吐是相邻两幅输出的间隔。单拍判据取哪一个口径，要由含 PCIe 往返的实测确定。
+
+   最后一行把该卷积的输出加宽到 1280，对应 6.2 的方案 C：前 640 维为增量 g，后 640 维为门的 logit a，递推在主机上做，芯片仍为单输入。结果仍为单 context；相对 640 的投影，吞吐不变，硬件时延增加 0.08 ms，功耗增加 0.03 W，编译同为 19 次尝试、15 次超时。输出的数据量增至每帧 2.95 MB，streaming 与 hw_only 仍相等。
 
    余下的事项：含 PCIe 往返的单拍时延、以真实相邻帧校准，以及步骤 4。复现命令如下，在 DFC 主机上运行，产物位于 `artifacts/p/encoder_<label>/`：
 
@@ -158,9 +161,14 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
    src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch --in-channels 6 \
        --pretrained artifacts/p/regnetx_1.6gf.onnx
    src/components/p_regnetx_integer_replica/trial_encoder.sh regnet
-   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_512 --input-side 512 --in-channels 6 \n       --pretrained artifacts/p/regnetx_1.6gf.onnx
-   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_768 --input-side 768 --in-channels 6 \n       --pretrained artifacts/p/regnetx_1.6gf.onnx
-   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_768_proj640 --input-side 768 --in-channels 6 \n       --project 640 --pretrained artifacts/p/regnetx_1.6gf.onnx
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_512 --input-side 512 --in-channels 6 \
+       --pretrained artifacts/p/regnetx_1.6gf.onnx
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_768 --input-side 768 --in-channels 6 \
+       --pretrained artifacts/p/regnetx_1.6gf.onnx
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_768_proj640 --input-side 768 --in-channels 6 \
+       --project 640 --pretrained artifacts/p/regnetx_1.6gf.onnx
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_768_proj1280 --input-side 768 --in-channels 6 \
+       --project 1280 --pretrained artifacts/p/regnetx_1.6gf.onnx
    hailortcli benchmark artifacts/p/encoder_regnet_zoo_6ch/encoder.hef -t 15 --batch-size 1
    ```
 
@@ -190,16 +198,18 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
 | 项目 | 内容 |
 | --- | --- |
-| 交付物 | 魔改的 `regnetx_1.6gf`，带状态；输入为 384×384×6 与上一时刻的潜变量，输出 24×24 网格上的潜变量 z |
+| 交付物 | 魔改的 `regnetx_1.6gf`，前馈，不读状态；输入为 384×384×6，在 24×24 的网格上输出增量 g 与门的 logit a。潜变量 z 由主机按下面的递推得到 |
 | 数据 | 60 fps 的连续视频，只用图像 |
-| 状态 | 上一时刻的潜变量 z(t−1) 回送进骨干，在某一层按通道拼接；建议的接入点为 stage 4 的入口，那里的分辨率已是 24×24，与潜变量逐位置对齐，stage 1 至 3 保持前馈 |
+| 状态 | 潜变量 z 本身即状态，保存在主机上；每帧按 z(t) = γ(t) ⊙ z(t−1) + g(t) 更新，γ(t) = γ_max·σ(a(t))，逐位置、逐维。骨干不读状态，回路上没有可学习的权重；接法的比较见本节末 |
 | 预测器 | 单层 MLP，取门控残差的形式；训练后丢弃 |
 | 损失 | Slow SVReg，见下 |
-| 梯度 | z(t+1) 一侧不截断；沿时间反向传播穿过骨干的循环 |
+| 梯度 | z(t+1) 一侧不截断；沿时间反向传播穿过上述递推，展开若干步 |
 
 预测器与损失：
 
 ```text
+γ(t)   = γ_max · σ(a(t))              g(t)、a(t) 为骨干对第 t 个输入的两组输出
+z(t)   = γ(t) ⊙ z(t−1) + g(t)         片段开头的状态为零
 ẑ(t+1) = z(t) + c ⊙ MLP(z(t))
 总损失 = ‖ ẑ(t+1) − z(t+1) ‖² + λ·SVReg(z) + β·慢度项(b)
 ```
@@ -215,7 +225,7 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
 与论文的差别及其理由：
 
-1. **状态在骨干之内。** 状态是对历史的积分，60 fps 下的一步预测即滤波器的预测步，长时间的依赖由状态携带，不需要对预测跨度采样。循环还使 stage 4 的感受野随时间扩大，缓解卷积骨干缺少全局上下文的问题。
+1. **带状态，状态在骨干之外。** 状态是对历史的积分，60 fps 下的一步预测即滤波器的预测步，长时间的依赖由状态携带，不需要对预测跨度采样。状态取带门控的漏积分器的形式，理由见本节末「状态的接法」。
 2. **预测器极弱。** 预测的工作只能由骨干完成，预测能力因此留在骨干里。预测器丢弃后，由潜变量外推的功能由小脑的 MLP 在自己的训练中重新学出；潜变量被训练成近似线性演化，很小的网络即可外推。
 3. **不以动作为条件。** 自身运动有惯性，状态可从图像流中推出它。不给动作时，自身运动只能由图像特征经状态估计，骨干因此被迫编码这些线索。公开视频与机体自采数据用同一套配方。
 4. **损失落在网格上。** 论文只约束每帧一个全局向量；这里的预测目标就是交付的网格本身。
@@ -223,6 +233,40 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 关于 60 fps：目标是帧间变化相对于总方差的比值，不随帧率缩放。逐帧独立的传感器噪声与压缩噪声无法预测，被目标压掉；小幅的运动可以预测，被保留，并由 SVReg 的下限放大到单位尺度。16.7 ms 内的位移为 1 至几个像素，3×3 的 stem 在第一层即可直接比较。
 
 此前讨论过的另一形态是骨干保持前馈、状态放在一个训练后丢弃的循环 Transformer 里。它的预测器很强，骨干只需提供观测，6.3 所述的问题在该形态下没有约束，故改为本节的形态。
+
+**状态的接法。** 讨论过三种，取 C。以下 D 为潜变量的宽度。
+
+| 接法 | 状态更新 | 回路上可学习的权重 | 记忆长度 | 状态是否参与 stage 4 的计算 |
+| --- | --- | --- | --- | --- |
+| A | z(t) = f(图像, z(t−1))：z(t−1) 回送进芯片，在 stage 4 的入口与 stage 3 的输出按通道拼接 | 有，stage 4 及其后的卷积 | 由训练决定，无上限 | 是 |
+| B | z(t) = γ·z(t−1) + g(图像)，γ 为固定常数 | 无 | 固定，约 1/(1−γ) 帧 | 否 |
+| C | z(t) = γ(t) ⊙ z(t−1) + g(图像)，γ(t) = γ_max·σ(a(t))，a 由骨干自图像算出 | 无 | 上限约 1/(1−γ_max) 帧，其内由训练决定 | 否 |
+
+A 的问题在于目标。不带 stop-gradient 的 JEPA 中，预测者与被预测者出自同一个编码器；编码器带记忆之后，存在一个总损失为零而表征与当前图像无关的解：骨干在片段开头把首帧的内容写进状态，此后忽略图像、原样回送。片段内 z 不变，预测损失与慢度项为零；SVReg 的标准差按位置跨片段估计，各片段的首帧不同，下限由片段之间的差异满足。论文的编码器逐帧前馈，输入里没有首帧，这个解不存在。连续的形式是 z(t) = α·z(t−1) + (1−α)·enc(图像)，α 越接近 1 损失越小，三项损失里没有哪一项给时间常数设上限。此解在目标的全局最优集合之内；优化是否到达它没有做过实验，就不知道了。在回送的状态上乘一个固定系数不起作用，其后的卷积可把它放大回来。
+
+B 把递推移到网络之外：回路上只有常数乘法与加法，首帧在 z(t) 中的份额为 γ^t，与权重无关。代价是遗忘速率固定，不随内容变化。
+
+C 以 FiLM [9] 形式的逐维调制作遗忘门，并给它设上限 γ_max < 1。首帧的份额至多为 γ_max^t，记忆的上限成为结构上的保证；上限之内记多久、哪些维记得久由训练决定。三点规定：
+
+1. **门只由当前图像决定。** 门若读状态，z(t−1) 经由 γ 影响 z(t) 的那条路径没有增益上限，上述保证不再严格。
+2. **递推在主机上做，z 以浮点保存。** g 与 a 都只依赖图像，芯片不需要状态输入，仍为单输入；主机每帧每路做一次逐元素乘加，24×24×640 时约 37 万次。8-bit 的状态表示不了接近 1 的 γ：γ = 0.999 时每步衰减千分之一，小于 8-bit 的一级，舍入后即不衰减。状态在主机上，量化误差也不进入循环。
+3. **芯片输出 logit，sigmoid 在主机上算。** 8-bit 的 σ 在接近 1 处相邻两级对应的时间常数相差数倍；输出 logit 时，以量化步长 1/16 计，每一级使遗忘率 1−σ 变化约 6%，在对数尺度上均匀。
+
+g 与 a 均为 stage 4 之后不带激活的 1×1 卷积，可合为一个 912 → 2D 的卷积，单输出，在主机上对半切开。门取逐位置的形式，遮挡与运动是局部现象。
+
+相对 A 放弃的是：状态不参与 stage 4 的计算，循环扩大感受野的作用没有了，骨干对每个输入独立处理；依赖内容的记忆只剩门控一种形式。
+
+γ_max 决定记忆的上限：
+
+| γ_max | 上限 | 60 fps 下的时长 |
+| --- | --- | --- |
+| 0.99 | 约 100 帧 | 1.7 秒 |
+| 0.999 | 约 1000 帧 | 17 秒 |
+| 0.9999 | 约 10000 帧 | 2.8 分钟 |
+
+沿时间反向传播的展开长度若远短于 1/(1−γ_max)，训练中见不到这样长的依赖，上限放得再高也学不出来。
+
+硬件一侧：768×768×6 下 A 的双输入编译开始后取消，没有结果；C 对应的网络（单输入，stage 4 之后接 912 → 1280 的 1×1 卷积）编译为单 context，209.5 FPS，硬件时延 10.14 ms，吞吐与 640 的投影相同，见第 5 节第 1 项的表。
 
 ### 6.3 选择压力：弱预测器
 
@@ -253,6 +297,8 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 | 小脑一路的潜变量形式 | 展平为每路一个向量，还是保留网格，由消融确定，见下 |
 | 像素解码的对照 | 把单层 MLP 改为解码下一帧的像素，每格 C 维解出 768 个数。它不会坍缩也不会锁死，几乎没有超参数；代价是潜变量被迫携带外观，内容接近模糊的下一帧。可作对照：潜变量预测在光流与自身运动的探针上若不优于它，则取简单的一方 |
 | 开环滚动 | 若干步内不读新观测，由预测器连续外推，损失加在每一步上，使预测更难 |
+| 损失作用的对象 | z 是 g 的门控累积。预测损失、SVReg 与慢度项加在 z 上还是也加在 g 上未定；只加在 z 上时 g 与 a 的尺度不受直接约束，对其后的 8-bit 量化不利 |
+| γ_max 与展开长度 | γ_max 的取值，以及训练时沿时间展开多少步、显存是否容许，见 6.2 末 |
 
 **小脑一路的潜变量形式。** 小脑为 4 层、隐藏层 128、约 4 万次乘加。以 128 通道、4 路计，各形式下小脑第一层的规模如下：
 
@@ -269,7 +315,7 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 
 | 候选 | 形式 | Slow SVReg 加在哪里 | 性质 |
 | --- | --- | --- | --- |
-| 展平为向量 | 网格经 GeM 池化再线性映射，每路一个 128 维向量；网格仍作为回送的状态并供 VLM | 向量上；网格经由它回传的梯度塑造，是否另加损失待定 | 真正的压缩，从整幅图到 128 维约七千倍；与论文的设定一致，论文的证据均在这种向量上得到。不带空间布局，地形起伏一类细的几何能保留多少就不知道了 |
+| 展平为向量 | 网格经 GeM 池化再线性映射，每路一个 128 维向量；网格仍作为状态并供 VLM | 向量上；网格经由它回传的梯度塑造，是否另加损失待定 | 真正的压缩，从整幅图到 128 维约七千倍；与论文的设定一致，论文的证据均在这种向量上得到。不带空间布局，地形起伏一类细的几何能保留多少就不知道了 |
 | 保留网格 | 24×24 的潜变量，或池化到 2×2、3×3、6×6 的粗网格，每格一个向量 | 网格上，每个格子线性可预测 | 保留空间布局；压缩来自弱预测器与通道宽度；论文没有做过 |
 
 两者的损失作用不同：网格上的损失要求每个格子线性可预测，向量上的损失要求整幅图的摘要线性可预测。消融以小脑一侧的下游任务，以及 6.5 的光流与自身运动探针为判据。
@@ -386,3 +432,4 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
 6. Damen 等. [Scaling Egocentric Vision: The EPIC-KITCHENS Dataset](https://arxiv.org/abs/1804.02748)，ECCV 2018。
 7. [EgoLive](https://arxiv.org/abs/2604.23570)，arXiv 2604.23570，2026。
 8. Ling 等. [DL3DV-10K: A Large-Scale Scene Dataset for Deep Learning-based 3D Vision](https://arxiv.org/abs/2312.16256)，CVPR 2024。
+9. Perez, Strub, de Vries, Dumoulin, Courville. [FiLM: Visual Reasoning with a General Conditioning Layer](https://arxiv.org/abs/1709.07871)，AAAI 2018。
