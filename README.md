@@ -224,9 +224,11 @@ AI models and processing tasks on the Radxa Dragon Q8B (Snapdragon 8cx Gen 3: fo
 
 | # | 模型或任务 | 算力单元 | 负载规格 | 现有依据 |
 | --- | --- | --- | --- | --- |
-| 1 | 图像 embedding 骨干，魔改的 `regnetx_1.6gf`（去掉分类头，stage 4 步长改为 1） | 两块 Hailo-8 | 输入 384×384×6（当前帧与 1 帧历史按通道拼接），2 相机 × 2 视野，60 fps，即每秒 240 幅；输出 24×24 的 token 网格，dim 为 912 | [组件 p](src/components/p_regnetx_integer_replica/README.md) 第 5 节：384×384×6、Model Zoo 权重下编译为单 context，单卡 1087.2 FPS（含主机传输 949.8 FPS），硬件时延 3.21 ms，4.76 W；另一候选 `fastvit_s12` 为 4 个 context、117.1 FPS，已排除；含 PCIe 往返的单拍时延与量化质量未测 |
+| 1 | 图像 embedding 骨干，魔改的 `regnetx_1.6gf`（去掉分类头，stage 4 步长改为 1，其后接 912 → 1280 的 1×1 卷积） | 两块 Hailo-8 | 输入为当前帧与 1 帧历史按通道拼接的 6 通道；2 相机 × 2 个 view，60 fps，即每秒 240 幅。768×768 的 view 供 VLM，输出 48×48×1280；384×384 的 view 供小脑，输出 24×24×1280；两者共用一套权重。输出对半切为增量 g 与门的 logit a，各 640 维，潜变量由主机递推得到（第 5、6 项） | [组件 p](src/components/p_regnetx_integer_replica/README.md) 第 5 节：均为单 context。768×768×6 加 1280 的头，单卡 209.5 FPS（含主机传输 208.6 FPS），硬件时延 10.14 ms，4.42 W；384×384×6 输出 24×24×912 时单卡 1087.2 FPS（含主机传输 949.8 FPS），硬件时延 3.21 ms，4.76 W。384×384 加 1280 的头、两种分辨率同处一块卡、含 PCIe 往返的单拍时延与量化质量未测 |
 | 2 | 语言模型，230M、270M、500M 三个候选 | Hexagon HTP | 每块 128 token 的 prefill 为 64–101 ms | 组件 o1（在 QCS6490 上测得） |
 | 3 | Moonshine 音频模型 | 单个 Cortex-A78 核，fp32 | 16 kHz 波形，输出 50 Hz、320 维 | 另一台工作站上的实测结论，记录未入库 |
-| 4 | 运动控制小脑 MLP | 单个 Cortex-X1 核，fp32 | 4 层、hidden 128，约 4 万次乘加 | 估算：每次 10–20 µs |
-| 5 | 电子防抖（EIS） | Adreno GPU | 未定 | 无 |
-| 6 | HEIC 编码 | 硬件视频编码器 | 每帧一幅 intra-only HEVC | 组件 n |
+| 4 | 运动控制小脑 MLP | 单个 Cortex-X1 核，fp32 | 4 层、hidden 128；接入 128 维的视觉向量后约 5.6 万次乘加；几百至一千 Hz | 估算：每次 15–25 µs |
+| 5 | 小脑一路的视觉后处理：门控递推、逐 token 的 640 → 8 投影、4608 → 128 的全连接 | 单个 Cortex-A78 核，专用，fp32 | 384×384 的 view，2 相机，60 Hz；每帧约 782 万次乘加，输出 128 维向量 | [组件 p](src/components/p_regnetx_integer_replica/README.md) 6.9 节，估算：每帧 2–3 ms |
+| 6 | 768×768 一路的门控递推 | Cortex-A78 核，与第 5 项合用或另占一核，未定 | 48×48×640，2 相机，60 Hz；每帧约 294 万个元素 | 无 |
+| 7 | 电子防抖（EIS） | Adreno GPU | 未定 | 无 |
+| 8 | HEIC 编码 | 硬件视频编码器 | 每帧一幅 intra-only HEVC | 组件 n |
