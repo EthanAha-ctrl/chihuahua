@@ -4,7 +4,7 @@
 | power_distribution | 0.025 | 0.045 | 0.03 | 0.014 | Prototype estimate; unverified |  | — |
 | wire_harness | 0.06 |  |  |  | Prototype estimate; unverified |  | — |
 | connectors | 0.025 |  |  |  | Prototype estimate; unverified |  | — |
-| camera | 0.0028 | 0.00831 | 0.026 | 0.026 | One sensor head (Sony IMX577, M12 mount) of the custom stereo camera board, values per head; the board carries two heads, a Lattice CrossLink-NX FPGA and a Bosch IMU (model not fixed); mass, envelope and power are placeholders carried over from a 26 × 26 mm module of the same sensor format, to be refilled from the board design; lens not included; unverified | [camera selection](camera_selection.md) | 1 |
+| camera | 0.0028 | 0.00831 | 0.026 | 0.026 | One sensor head (Sony IMX577, M12 mount) of the custom stereo camera board, values per head; the board carries two heads, a Lattice CrossLink LIF-MD6000 FPGA and a Bosch IMU (model not fixed); mass, envelope and power are placeholders carried over from a 26 × 26 mm module of the same sensor format, to be refilled from the board design; lens not included; unverified | [camera selection](camera_selection.md) | 1 |
 | microphone_array | 0.005 | 0.025 | 0.025 |  | ST BlueCoin Core System board STEVAL-BCNCS01V1 (from the STEVAL-BCNKT01V1 kit): four MP34DT06J digital MEMS microphones and an STM32F446; circular 25 mm board per the vendor manual, thickness not published; mass is an estimate, the vendor publishes none; power is the on-board 150 mA LDO limit at 5 V input; unverified | [data brief DB3258](https://www.st.com/resource/en/data_brief/steval-bcnkt01v1.pdf), [user manual UM2240](https://www.st.com/resource/en/user_manual/um2240-getting-started-with-the-bluecoin-starter-kit-stmicroelectronics.pdf), [FP-AUD-SMARTMIC1 data brief](https://www.st.com/resource/en/data_brief/fp-aud-smartmic1.pdf) | 0.75 |
 
 `power_w`：工作时的电功率，用于电池定容。"—"表示没有数据。
@@ -20,7 +20,7 @@
 这一行的三项数值在实物到手后须按实测重填。IMU 与舵机适配板未计入。
 
 
-`camera` 一行是自研立体相机板上的一个 sensor 头（Sony IMX577 加 M12 镜头座）的数值，整块板有两个头，方案见 [camera selection](camera_selection.md)。板上另有一颗 Lattice CrossLink-NX FPGA 与一颗 Bosch IMU（型号未定），FPGA 把两路 CSI-2 以 virtual channel 聚合为一路，接 Q8B 的 50-pin 板对板座。
+`camera` 一行是自研立体相机板上的一个 sensor 头（Sony IMX577 加 M12 镜头座）的数值，整块板有两个头，方案见 [camera selection](camera_selection.md)。板上另有一颗 Lattice CrossLink LIF-MD6000 FPGA 与一颗 Bosch IMU（型号未定），FPGA 把两路 CSI-2 以 virtual channel 聚合为一路，接 Q8B 的 50-pin 板对板座。
 
 - 质量 2.8 g、包络 26 × 26 × 8.31 mm 与 `power_w` 1 W 都是占位值，沿用自同一 sensor 画幅的 26 × 26 mm 模组，相机板设计出来后须重填。FPGA、IMU、板上电源与两个头之间的板材都没有计入。镜头的质量与包络未计入。
 - 两个头在机体描述里是 `build.electronics.camera_left` 与 `camera_right` 两个实例，都以 `item` 指向这一行，装在头部、控制板包络的前表面；它们进入质量模型、干涉检查与电池定容。表中的尺寸按安装朝向列出，x 是光轴方向。
