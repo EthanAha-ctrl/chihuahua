@@ -409,16 +409,30 @@ g 与 a 均为 stage 4 之后不带激活的 1×1 卷积，可合为一个 912 �
 | --- | --- | --- | --- | --- | --- |
 | EPIC-KITCHENS-100 | 要 | 59.94 fps 423 段（52.5 h），50 fps 268 段（45.7 h），另有 9 段为 29.97、47.95、90 fps | 约 1.24 TB | 子集下载中：170 段，5.6 h，约 67 GB | 无 |
 | Walking Tours 与 WT++ | 要 | 60 fps | 58 段，约 95 h，1080p60 约 240 GB | 子集下载中：每段取连续的 5 分钟，合计 4.8 h，约 12 GB | 无 |
-| DL3DV-10K | 要 | 60 与 30 fps 混合 | 视频版 6.9 TB，960P 版 5.7 TB | 未开始 | 需登录并同意条款；只能取子集 |
-| Egocentric-10K | 可用 | 30 fps | 16.4 TB | 未开始 | 需登录并同意条款；只能取子集 |
-| Egocentric-100K | 可用 | 30 fps | 25.5 TB，456×256 | 未开始 | 同上；分辨率低于 768 的输入 |
-| EgoLive | 要 | 60 fps | 1680 h，体积未知 | 未开始 | 唯一的入口是京东云数据市场的控制台，需账号；许可没有写明 |
-| GrandTour | 想要 | HDR 相机标称 30 fps，发布的话题另有 10 Hz 的记载，两者未核对 | 2.11 TB | 未开始 | 帧率 |
-| DECADE | 想要 | 发布为 5 fps | 380 段 | 不下 | 帧间隔 200 ms |
-| X4K1000FPS | 待定 | 1000 fps | 4408 段，每段 65 帧，合计不到 5 分钟 | 未开始 | 每段只有 65 ms；可用于帧间隔的测试 |
-| LAVIB | 不要 | 60 fps | 222 GB | 不下 | — |
+| DL3DV-10K | 要 | 60 与 30 fps 混合 | 视频版 6.9 TB，960P 版 5.7 TB | 排在 Egocentric-10K 之后：视频版 10203 个场景中随机取 345 GB | 960P 版每个场景只有约 330 幅稀疏抽取的图像，不能用；视频版 `DL3DV/DL3DV-ALL-video` 的条款须单独同意。抽查 6 段均为 3840×2160，其中 4 段 60 fps、2 段 30 fps，时长 1 至 2 分钟 |
+| Egocentric-10K | 要 | 30 fps | 16.4 TB，2144 名工人 | 排在 GrandTour 之后：700 GB，按工人均匀取 | 无 |
+| Egocentric-100K | 要 | 30 fps | 25.5 TB，456×256 | 排在 LAVIB 之后：120 GB，按工人均匀取 | 分辨率低于 768 的输入 |
+| EgoLive | 不要 | 60 fps | 1680 h，体积未知 | 不下 | 未找到可下载的数据集 |
+| GrandTour | 要 | HDR 相机标称 30 fps，发布的话题另有 10 Hz 的记载，两者未核对 | 2.68 TB | 排在 EPIC-KITCHENS 之后：全部任务的三路 HDR 相机图像，约 160 GB | 无 |
+| DECADE | 不要 | 发布为 5 fps | 380 段 | 不下 | 未找到可下载的数据集 |
+| X4K1000FPS | 不要 | 1000 fps | 4408 段，每段 65 帧，合计不到 5 分钟 | 不下 | 未找到可下载的数据集 |
+| LAVIB | 要 | 60 fps | 222 GB，一个 gzip 压缩的 tar 分成 11 卷 | 排在 Walking Tours 之后：第一卷，20 GB，约 9% | 无 |
 
-各数据集按同一比例取样，约为各自体积的 5%，四家可获取的数据集合计约 1.24 TB。EPIC-KITCHENS 的子集按参与者取：每位参与者从最短的录像取起，59.94 fps 部分取够 230 秒，50 fps 部分取够 280 秒。按体积等比例时，30 fps 的 Egocentric-10K 占合计的 66%。
+帧率低于 60 fps 不构成卡点，这类数据按各自的帧间隔使用，见 6.4「帧间隔作为条件」。
+
+下载脚本在本目录，各自一条命令，可断点续跑，逐个文件校验：
+
+```powershell
+powershell -NoProfile -File download_epic_kitchens.ps1
+powershell -NoProfile -File download_walking_tours.ps1
+powershell -NoProfile -File download_grand_tour.ps1
+powershell -NoProfile -File download_lavib.ps1
+powershell -NoProfile -File download_dl3dv.ps1
+powershell -NoProfile -File download_egocentric.ps1 -Repo builddotai/Egocentric-10K  -Root D:\datasets\egocentric_10k  -BudgetGB 700
+powershell -NoProfile -File download_egocentric.ps1 -Repo builddotai/Egocentric-100K -Root D:\datasets\egocentric_100k -BudgetGB 120
+```
+
+各数据集按同一比例取样，约为各自体积的 5%；Egocentric-10K 与 Egocentric-100K 合用 820 GB。两家均需先在数据集页面同意条款，并设置 `HF_TOKEN`。EPIC-KITCHENS 的子集按参与者取：每位参与者从最短的录像取起，59.94 fps 部分取够 230 秒，50 fps 部分取够 280 秒。按体积等比例时，30 fps 的 Egocentric-10K 占合计的 66%。
 
 **规模的参照。** V-JEPA 2 [12] 的预训练数据 VideoMix22M 未作为数据集发布，论文只列出来源（其表 1）：
 
