@@ -10,17 +10,20 @@ shortcut. Against the classifier:
     stage 4   the first block has stride 1 instead of 2, so the stage keeps the resolution of stage 3, 1/16 of the
               input.
     removed   the global pooling and the 1000-class classifier
+    projection  optional: a 1x1 convolution without activation after stage 4, the projection matrix that takes
+              every token from 912 dimensions to the width of the language model that reads the tokens
     input     in_channels is 3, or 6 for the current frame concatenated with one frame of history along the
               channel axis, current frame first. A first layer over 6 channels is a 3D convolution of temporal
               depth 2 over the two frames, written as a 2D convolution
 
-forward returns the feature map (N, 912, S/16, S/16) for an input of side S, which is what the Hailo-8 computes;
-tokens() flattens it to (N, (S/16)**2, 912) on the host: 576 tokens at S = 384.
+forward returns the feature map (N, D, S/16, S/16) for an input of side S, which is what the Hailo-8 computes,
+D = 912 or the width of the projection; tokens() flattens it to (N, (S/16)**2, D) on the host: 576 tokens at
+S = 384.
 
-Weights are randomly initialized. load_model_zoo() replaces them with the ImageNet weights of the regnetx_1.6gf
+Weights are randomly initialized. load_model_zoo() replaces those of the trunk with the ImageNet weights of the regnetx_1.6gf
 ONNX of the Hailo Model Zoo (pycls, RegNetX-1.6GF_dds_8gpu), folding each batch norm into its convolution. With
 6 input channels the kernel of the first layer is repeated over the two frames and halved, so that two identical
-frames give the output of the 3-channel network.
+frames give the output of the 3-channel network. The projection has no pretrained weights and stays random.
 """
 
 
@@ -66,9 +69,10 @@ def stage(cin: int, cout: int, blocks: int, stride: int) -> nn.Sequential:
 
 
 class RegNetXEncoder(nn.Module):
-    def __init__(self, in_channels: int = 3, stage4_stride: int = 1):
+    def __init__(self, in_channels: int = 3, stage4_stride: int = 1, project: int = 0):
         """in_channels: 3, or 6 with one frame of history. stage4_stride: 1; 2 rebuilds the trunk of the classifier,
-        which is used to check loaded weights against the Model Zoo ONNX."""
+        which is used to check loaded weights against the Model Zoo ONNX. project: width of the projection after
+        stage 4, 0 for none."""
         super().__init__()
         if in_channels % 3:
             raise ValueError(f"in_channels is a multiple of 3, not {in_channels}")
@@ -79,14 +83,16 @@ class RegNetXEncoder(nn.Module):
         self.stage2 = stage(c1, c2, STAGE_BLOCKS[1], stride=2)
         self.stage3 = stage(c2, c3, STAGE_BLOCKS[2], stride=2)
         self.stage4 = stage(c3, c4, STAGE_BLOCKS[3], stride=stage4_stride)
+        self.projection = conv(c4, project, 1) if project else None
 
     def forward(self, images: torch.Tensor) -> torch.Tensor:
-        """images: (N, in_channels, S, S), normalized, S a multiple of 16. Returns (N, 912, S/16, S/16)."""
-        return self.stage4(self.stage3(self.stage2(self.stage1(self.stem(images)))))
+        """images: (N, in_channels, S, S), normalized, S a multiple of 16. Returns (N, D, S/16, S/16)."""
+        x = self.stage4(self.stage3(self.stage2(self.stage1(self.stem(images)))))
+        return x if self.projection is None else self.projection(x)
 
     @staticmethod
     def tokens(features: torch.Tensor) -> torch.Tensor:
-        """(N, 912, H, W) -> (N, H*W, 912), row by row."""
+        """(N, D, H, W) -> (N, H*W, D), row by row."""
         return features.flatten(2).transpose(1, 2)
 
     def frozen_modules(self) -> list[nn.Module]:

@@ -8,6 +8,7 @@
 #   e.g. trial_encoder.sh regnet
 #        trial_encoder.sh regnet_zoo_6ch --in-channels 6 \
 #            --pretrained artifacts/p/regnetx_1.6gf.onnx
+#        trial_encoder.sh regnet_zoo_6ch_proj640 --in-channels 6 --project 640 \n#            --pretrained artifacts/p/regnetx_1.6gf.onnx
 # A relative --pretrained path is taken from the repository root. With --in-channels 6 every calibration sample is
 # one image repeated as both frames.
 #

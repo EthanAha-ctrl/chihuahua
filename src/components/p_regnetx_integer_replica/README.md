@@ -139,10 +139,17 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
    | 魔改 `regnetx_1.6gf` | 384×384×3 | 24×24×912 | 随机 | 1 | 9228 s（2 h 34 min） | 1013.6 | 1013.6 | 3.34 ms | 5.12 W |
    | 魔改 `regnetx_1.6gf` | 384×384×6 | 24×24×912 | Model Zoo | 1 | 460 s | 1087.2 | 949.8 | 3.21 ms | 4.76 W |
+   | 魔改 `regnetx_1.6gf` | 512×512×6 | 32×32×912 | Model Zoo | 1 | 10638 s（2 h 57 min） | 538.2 | 528.5 | 5.03 ms | 4.72 W |
+   | 魔改 `regnetx_1.6gf` | 768×768×6 | 48×48×912 | Model Zoo | 1 | 10656 s（2 h 58 min） | 235.5 | 234.3 | 9.06 ms | 4.57 W |
+   | 魔改 `regnetx_1.6gf`，加 912→640 投影 | 768×768×6 | 48×48×640 | Model Zoo，投影随机 | 1 | 12401 s（3 h 27 min） | 209.5 | 208.5 | 10.06 ms | 4.39 W |
 
-   模型的参数量为 8.26 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到；hw_only 不含主机一侧的数据传输，streaming 含之。两行均为单 context，吞吐为判据的 8 倍以上。此前评估过的另一候选 `fastvit_s12` 在同一输入规格下编译为 4 个 context，117.1 FPS，不满足判据，已排除。
+   模型的参数量为 8.26 M，加投影后为 8.84 M；量化取优化等级 0，校准集为 64 幅 Imagenette 图像。FPS、硬件时延与功耗由 `hailortcli benchmark` 在单块 Hailo-8 上以 batch 1 测 15 秒得到；hw_only 不含主机一侧的数据传输，streaming 含之。各行均为单 context，context 数由 `hailortcli parse-hef` 读出；384×384 的两行吞吐为判据的 8 倍以上。此前评估过的另一候选 `fastvit_s12` 在同一输入规格下编译为 4 个 context，117.1 FPS，不满足判据，已排除。
 
-   最后一行为设计规格下的输入：当前帧与前一帧沿通道拼接，当前帧在前。6 通道的第一层等同于时间深度为 2 的 3D 卷积作用于两帧。权重取自 Hailo Model Zoo v2.20.0 的 `regnetx_1.6gf`（pycls，ImageNet），batch norm 折叠进卷积；第一层的核复制到两帧并各除以 2，使两帧相同时的输出等于 3 通道网络。`export_onnx.py` 在导出前做两项检查：主干恢复 stage 4 的步长 2 并接上分类头，在 224×224 上与 Model Zoo 的 ONNX 比较 logits，最大差 4.5×10⁻⁶；两帧相同时与 3 通道网络比较输出，最大差 3.6×10⁻¹⁴。Imagenette 为静态图像，每个校准样本的两帧相同。该 HEF 在第二块 Hailo-8 上的结果为 1087.2、959.6 FPS，3.20 ms，4.79 W。6 通道下 streaming 低于 hw_only 约 12%，3 通道下二者相等；每帧输入的数据量由 442 KB 增至 885 KB，但是差距来自主机 CPU 还是 PCIe 就不知道了。装入 Model Zoo 权重后编译耗时由 9228 s 降至 460 s，其间没有布局超时，原因未查明。
+   第二行为设计规格下的输入：当前帧与前一帧沿通道拼接，当前帧在前。6 通道的第一层等同于时间深度为 2 的 3D 卷积作用于两帧。权重取自 Hailo Model Zoo v2.20.0 的 `regnetx_1.6gf`（pycls，ImageNet），batch norm 折叠进卷积；第一层的核复制到两帧并各除以 2，使两帧相同时的输出等于 3 通道网络。`export_onnx.py` 在导出前做两项检查：主干恢复 stage 4 的步长 2 并接上分类头，在 224×224 上与 Model Zoo 的 ONNX 比较 logits，最大差 4.5×10⁻⁶；两帧相同时与 3 通道网络比较输出，最大差 3.6×10⁻¹⁴。Imagenette 为静态图像，每个校准样本的两帧相同。该 HEF 在第二块 Hailo-8 上的结果为 1087.2、959.6 FPS，3.20 ms，4.79 W。6 通道下 streaming 低于 hw_only 约 12%，3 通道下二者相等；每帧输入的数据量由 442 KB 增至 885 KB，但是差距来自主机 CPU 还是 PCIe 就不知道了。装入 Model Zoo 权重后编译耗时由 9228 s 降至 460 s，其间没有布局超时，原因未查明。
+
+   第三、四行把输入边长提高到 512 与 768，其余设定不变。768×768 仍为单 context，是本组件试过的分辨率上界；吞吐随像素数下降，384 至 768 像素数为 4 倍，吞吐为 1/4.6，235.5 FPS 约为判据的 2 倍。两个分辨率的编译各做了 19 次单 context 尝试，其中 14 次布局超时，耗时近 3 小时，384×384 则一次通过；二者并行编译，耗时相近是否出于互相拖慢就不知道了。
+
+   最后一行在 stage 4 之后加一个 1×1 卷积，不带激活，即把每个 token 由 912 维映到 640 维的投影矩阵；640 为 Gemma 3 270M 的 `hidden_size`。投影没有预训练权重，取随机初始化。加投影后仍为单 context，吞吐降 11%，硬件时延增加 1.0 ms；编译为 19 次尝试、15 次超时。输出的数据量由每帧 2.10 MB 降至 1.47 MB，但是 768×768 下 streaming 与 hw_only 本已相等，吞吐没有因此提高。片上输出为 uint8，主机一侧还需按其 scale 与 zero point 换算到语言模型的数值域。768×768 下每拍每卡 2 幅的硬件时延合计约 20 ms（带投影）与 18 ms（不带），超过 16.7 ms 的一拍；吞吐口径下两幅为 9.5 ms 与 8.5 ms。二者的差别来自流水：时延是单幅自进入至输出的时间，吞吐是相邻两幅输出的间隔。单拍判据取哪一个口径，要由含 PCIe 往返的实测确定。
 
    余下的事项：含 PCIe 往返的单拍时延、以真实相邻帧校准，以及步骤 4。复现命令如下，在 DFC 主机上运行，产物位于 `artifacts/p/encoder_<label>/`：
 
@@ -151,6 +158,9 @@ $PY compare_hef.py $A/f/fastvit_sa12_perf_check/fastvit_sa12.hef $A/p/identity/f
    src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch --in-channels 6 \
        --pretrained artifacts/p/regnetx_1.6gf.onnx
    src/components/p_regnetx_integer_replica/trial_encoder.sh regnet
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_512 --input-side 512 --in-channels 6 \n       --pretrained artifacts/p/regnetx_1.6gf.onnx
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_768 --input-side 768 --in-channels 6 \n       --pretrained artifacts/p/regnetx_1.6gf.onnx
+   src/components/p_regnetx_integer_replica/trial_encoder.sh regnet_zoo_6ch_768_proj640 --input-side 768 --in-channels 6 \n       --project 640 --pretrained artifacts/p/regnetx_1.6gf.onnx
    hailortcli benchmark artifacts/p/encoder_regnet_zoo_6ch/encoder.hef -t 15 --batch-size 1
    ```
 

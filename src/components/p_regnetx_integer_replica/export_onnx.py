@@ -1,7 +1,7 @@
 """Export the token-grid encoder of float_regnet.py, the modified regnetx_1.6gf, to ONNX for the DFC of component f.
 
-The model is exported in eval mode, opset 13, input (1, C_in, S, S) and output (1, 912, S/16, S/16) for
---input-side S. The export is checked against PyTorch with onnxruntime on a random input; a maximum absolute
+The model is exported in eval mode, opset 13, input (1, C_in, S, S) and output (1, D, S/16, S/16) for
+--input-side S, D = 912 or the width given by --project. The export is checked against PyTorch with onnxruntime on a random input; a maximum absolute
 difference above --tolerance ends the script with status 1. Next to the ONNX the script writes <name>.trial.alls,
 the model script of a trial compile.
 --pretrained loads the Model Zoo weights and checks them first: the trunk with the stride-2 stage 4 and the
@@ -54,8 +54,10 @@ def check_pretrained(model: RegNetXEncoder, args: argparse.Namespace) -> None:
         raise SystemExit(f"[export] FAIL: Model Zoo weights differ by more than {args.tolerance}")
     model.eval().load_model_zoo(args.pretrained)
     if model.frames > 1:
-        single = RegNetXEncoder().double().eval()
+        single = RegNetXEncoder(project=args.project).double().eval()
         single.load_model_zoo(args.pretrained)
+        if single.projection is not None:
+            single.projection.load_state_dict(model.projection.state_dict())
         frame = torch.randn(1, 3, args.input_side, args.input_side, dtype=torch.double)
         with torch.no_grad():
             error = float((model(torch.cat([frame] * model.frames, dim=1)) - single(frame)).abs().max())
@@ -71,6 +73,8 @@ def main() -> None:
     parser.add_argument("--input-side", type=int, default=384)
     parser.add_argument("--in-channels", type=int, default=3, choices=(3, 6),
                         help="6: current frame and one frame of history along the channel axis")
+    parser.add_argument("--project", type=int, default=0,
+                        help="width of a 1x1 projection after stage 4, e.g. 640 for Gemma 3 270M; 0 for none")
     parser.add_argument("--pretrained", type=Path, help="Model Zoo regnetx_1.6gf ONNX to take the weights from")
     parser.add_argument("--tolerance", type=float, default=1e-3)
     args = parser.parse_args()
@@ -78,7 +82,7 @@ def main() -> None:
         raise SystemExit("--input-side must be a multiple of 16")
 
     torch.manual_seed(args.seed)
-    model = RegNetXEncoder(in_channels=args.in_channels).double().eval()
+    model = RegNetXEncoder(in_channels=args.in_channels, project=args.project).double().eval()
     if args.pretrained:
         check_pretrained(model, args)
     model = model.float()
