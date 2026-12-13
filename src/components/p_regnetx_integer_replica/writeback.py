@@ -17,9 +17,9 @@ status 1. The capture of the written HAR is saved next to it, so that verify.py 
 --perturb builds the targets from the source capture instead, by moving a random subset of kernel and bias
 integers by +-1; it tests the write path on values that differ from what the DFC chose.
 
-    python writeback.py --har ../../../artifacts/f/fastvit_sa12_official/fastvit_sa12.quantized.har \
+    python writeback.py --har ../../../artifacts/p/encoder_regnet_zoo_6ch/encoder.quantized.har \
         --source-capture ../../../artifacts/p/capture_val2 --targets ../../../artifacts/p/capture_val2/params.npz \
-        --out-har ../../../artifacts/p/identity/fastvit_sa12.quantized.har
+        --out-har ../../../artifacts/p/identity/encoder.quantized.har
 """
 
 from __future__ import annotations

@@ -2,7 +2,7 @@
 
 The shapes in the figure are read from RegNetXEncoder by a forward pass, so the figure follows float_regnet.py.
 
-    python draw_network.py --input-side 768 --project 640 --out ../../../docs/p_regnetx_encoder.png
+    python draw_network.py --input-side 768 --project 1280 --gated --out ../../../docs/p_regnetx_encoder.png
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from float_regnet import GROUP_WIDTH, STAGE_BLOCKS, STAGE_CHANNELS, STEM_CHANNEL
 
 INK, MUTED, EDGE = "#1f2933", "#6b7785", "#9aa5b1"
 FILL = {"io": "#eef2f6", "stem": "#e3f1e8", "stage": "#e1ecf9", "changed": "#fde9d2", "removed": "#f4f5f7",
-        "op": "#ffffff", "add": "#f3e8fb"}
+        "op": "#ffffff", "add": "#f3e8fb", "host": "#fff6d8"}
 ACCENT = "#c2570c"
 
 
@@ -57,19 +57,26 @@ def main() -> None:
     parser.add_argument("--input-side", type=int, default=384)
     parser.add_argument("--in-channels", type=int, default=6, choices=(3, 6))
     parser.add_argument("--project", type=int, default=0, help="width of the projection after stage 4; 0 for none")
+    parser.add_argument("--gated", action="store_true",
+                        help="the projection is the head of the gated leaky integrator: its first half is the "
+                             "increment g, its second half the gate logit a, and the recursion runs on the host")
     args = parser.parse_args()
+    if args.gated and (args.project == 0 or args.project % 2):
+        parser.error("--gated needs an even --project")
     side, cin = args.input_side, args.in_channels
     stem, s1, s2, s3, s4, *projected = shapes(side, cin, args.project)
     last = projected[0] if projected else s4
     dims = lambda s: f"{s[0]}×{s[1]}×{s[2]}"  # noqa: E731
 
-    fig, ax = plt.subplots(figsize=(16.6, 12.4), dpi=150)
+    bottom = -0.7 if args.gated else 0.0  # one more row below the chip for the recursion on the host
+    fig, ax = plt.subplots(figsize=(16.6, 12.4 - bottom), dpi=150)
     ax.set_xlim(0, 16.6)
-    ax.set_ylim(0, 12.4)
+    ax.set_ylim(bottom, 12.4)
     ax.axis("off")
     fig.patch.set_facecolor("white")
     ax.text(0.35, 11.95, "Image embedding backbone: regnetx_1.6gf with stage 4 at stride 1, classifier removed"
-            + (f", projection to {args.project}" if args.project else ""),
+            + (f", head of {args.project} channels = g + a" if args.gated
+               else f", projection to {args.project}" if args.project else ""),
             fontsize=15, weight="bold", color=INK, va="center")
     ax.text(0.35, 11.52, "left: the trunk as it runs on one Hailo-8        right: the X block every stage is made of",
             fontsize=10.5, color=MUTED, va="center")
@@ -86,15 +93,26 @@ def main() -> None:
         ("stage", f"stage 3   {STAGE_BLOCKS[2]} X blocks, width {STAGE_CHANNELS[2]}, stride 2", dims(s3)),
         ("changed", f"stage 4   {STAGE_BLOCKS[3]} X blocks, width {STAGE_CHANNELS[3]}, stride 1", dims(s4)),
     ]
-    if projected:
+    half = last[2] // 2
+    if args.gated:
+        rows.append(("changed", f"head   conv 1×1, {s4[2]} → {last[2]} channels, no activation\n"
+                                f"increment g: first {half}        gate logit a: last {half}", dims(last)))
+    elif projected:
         rows.append(("changed", f"projection   conv 1×1, {s4[2]} → {last[2]} channels, no activation", dims(last)))
     chip_end = len(rows) - 1
-    rows.append(("io", f"output  {last[0]}×{last[1]} grid = {last[0] * last[1]} tokens of {last[2]} dimensions, uint8", None))
+    if args.gated:
+        grid = f"{last[0]}×{last[1]}"
+        rows.append(("io", f"output  {dims(last)}, uint8\ng  {grid}×{half}        a  {grid}×{half}", None))
+        rows.append(("host", "host, every frame:   " r"$\gamma = \gamma_{\max}\,\sigma(a)$" "      "
+                             r"$z_t = \gamma \odot z_{t-1} + g$" "\n"
+                             f"z:  {grid} grid = {last[0] * last[1]} tokens of {half} dimensions, float", None))
+    else:
+        rows.append(("io", f"output  {last[0]}×{last[1]} grid = {last[0] * last[1]} tokens of {last[2]} dimensions, uint8", None))
     top, gap = 10.25, 1.17 if not projected else 1.06
     ys = [top - i * gap for i in range(len(rows))]
     for (kind, text, _), y in zip(rows, ys):
         box(ax, x0, y, w, h, text, FILL[kind], edge=ACCENT if kind == "changed" else EDGE,
-            weight="bold" if kind in ("io", "changed") else "normal")
+            weight="bold" if kind in ("io", "changed", "host") else "normal")
     for i in range(len(rows) - 1):
         arrow(ax, (x0 + w / 2, ys[i]), (x0 + w / 2, ys[i + 1] + h))
         label = rows[i + 1][2]
@@ -150,7 +168,6 @@ def main() -> None:
     arrow(ax, (sx, oy[5] + bh / 2), (bx, oy[5] + bh / 2))
 
     notes = [
-        "Batch norms are folded into the convolutions.",
         "Only the first block of a stage changes width and carries the stride.",
         f"Group width {GROUP_WIDTH}: groups = " + ", ".join(f"{c // GROUP_WIDTH}" for c in STAGE_CHANNELS)
         + " in stages 1 to 4.",
@@ -158,6 +175,8 @@ def main() -> None:
     ]
     if cin == 6:
         notes.append("First layer over 6 channels = 3D convolution of temporal depth 2 over two frames.")
+    if args.gated:
+        notes.append("g and a leave the chip as one tensor and are split on the host; the recursion has no weights.")
     for i, note in enumerate(notes):
         ax.text(8.3, 1.95 - i * 0.36, "•  " + note, fontsize=10, color=INK, va="center")
 

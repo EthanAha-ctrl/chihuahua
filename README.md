@@ -228,7 +228,7 @@ AI models and processing tasks on the Radxa Dragon Q8B (Snapdragon 8cx Gen 3: fo
 | 2 | 语言模型，230M、270M、500M 三个候选 | Hexagon HTP | 每块 128 token 的 prefill 为 64–101 ms | 组件 o1（在 QCS6490 上测得） |
 | 3 | Moonshine 音频模型 | 单个 Cortex-A78 核，fp32 | 16 kHz 波形，输出 50 Hz、320 维 | 另一台工作站上的实测结论，记录未入库 |
 | 4 | 运动控制小脑 MLP | 单个 Cortex-X1 核，fp32 | 4 层、hidden 128；接入 128 维的视觉向量后约 5.6 万次乘加；几百至一千 Hz | 估算：每次 15–25 µs |
-| 5 | 小脑一路的视觉后处理：门控递推、逐 token 的 640 → 8 投影、4608 → 128 的全连接 | 单个 Cortex-A78 核，专用，fp32 | 384×384 的 view，2 相机，60 Hz；每帧约 782 万次乘加，输出 128 维向量 | [组件 p](src/components/p_regnetx_integer_replica/README.md) 6.9 节，估算：每帧 2–3 ms |
+| 5 | 小脑一路的视觉后处理：门控递推、逐 token 的 640 → 8 投影、4608 → 128 的全连接 | 单个 Cortex-A78 核，专用，fp32 | 384×384 的 view，2 相机串行，按 60 Hz 运行；每帧约 782 万次乘加，输出 128 维向量 | [组件 p](src/components/p_regnetx_integer_replica/README.md)「小脑一路」，估算：两个相机串行时每帧约 2 至 3 ms |
 | 6 | 768×768 一路的门控递推 | Cortex-A78 核，与第 5 项合用或另占一核，未定 | 48×48×640，2 相机，60 Hz；每帧约 294 万个元素 | 无 |
 | 7 | 电子防抖（EIS） | Adreno GPU | 未定 | 无 |
 | 8 | HEIC 编码 | 硬件视频编码器 | 每帧一幅 intra-only HEVC | 组件 n |

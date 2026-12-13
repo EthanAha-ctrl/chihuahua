@@ -12,7 +12,7 @@ to the eager GPU results at batch 1. Any visible GPU therefore stops the run.
 Run inside the DFC environment of component f (source ../f_inference_engine_trial_compile/.venv/bin/activate):
 
     python capture.py \
-        --har ../../../artifacts/f/fastvit_sa12_official/fastvit_sa12.quantized.har \
+        --har ../../../artifacts/p/encoder_regnet_zoo_6ch/encoder.quantized.har \
         --images-dir ../../../artifacts/imagenette2-320/val --count 4 \
         --out ../../../artifacts/p/capture_val4
 """

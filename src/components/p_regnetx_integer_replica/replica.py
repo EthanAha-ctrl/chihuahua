@@ -1,9 +1,9 @@
-"""Stage P2: the fastvit_sa12 integer model of the Hailo-8 as a PyTorch network.
+"""Stage P2: the integer model that the Hailo-8 runs for a quantized HAR, as a PyTorch network.
 
 The network is assembled from a capture (capture.py): the layer order and connections of the HN, the op graph of
 every layer, and the integer parameters of every atomic op. Execution is integer throughout (int64 tensors, NHWC),
-with the op semantics of intops.py. The input is the uint8 image (N, 224, 224, 3); the output is the integer
-output of the last layer before the output layer, and the dequantized logits.
+with the op semantics of intops.py. The input is the uint8 image (N, H, W, C); the output is the integer
+output of the last layer before the output layer, and its dequantized values.
 """
 
 from __future__ import annotations
