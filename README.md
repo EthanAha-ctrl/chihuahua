@@ -242,3 +242,22 @@ AI models and processing tasks on the Radxa Dragon Q8B (Snapdragon 8cx Gen 3: fo
 [![Ipoh 留出片段上的潜变量轨迹](docs/p_latent_trajectory_ipoh.gif)](docs/p_latent_trajectory_ipoh.mp4)
 
 图 3　留出视频 Ipoh 的 50–65 s，版式同图 2。该 60 s 片段上 J 为 1.20，随机初始化的编码器为 1.68。
+
+同一检查点的静态内容以 Imagenette 验证集的 500 幅图（10 类各 50 幅）检验，并与三个参照编码器比较：同结构、随机初始化的编码器，以 ImageNet 标签训练的 RegNetX-1.6GF，以及 V-JEPA 2.1 ViT-B（arXiv:2603.14482）。每幅图以 384×384 输入；本编码器读两帧，静止图以两帧相同的方式输入，取 g 为潜变量。
+
+![四个编码器在 Imagenette 上的稠密潜变量](docs/p_compare_encoders_pca_imagenette.png)
+
+图 4　稠密潜变量（24×24）的前三个主成分，分别显示为红、绿、蓝；主成分按编码器在 64 幅图的全部位置上拟合。自左至右：输入，本检查点，随机初始化，RegNetX-1.6GF，V-JEPA 2.1 ViT-B。
+
+![四个编码器在 Imagenette 上的成对相似度](docs/p_compare_encoders_similarity_imagenette.png)
+
+图 5　池化并中心化的潜变量在 500 幅图两两之间的余弦相似度，图按类别排列。
+
+| 编码器 | 10 近邻准确率（留一法，随机水平 0.100） | 类内相似度 | 类间相似度 | 与 RegNetX-1.6GF 的线性 CKA | 与 V-JEPA 2.1 的线性 CKA |
+| --- | --- | --- | --- | --- | --- |
+| 本检查点（1500 步） | 0.184 | 0.048 | −0.004 | 0.068 | 0.121 |
+| 同结构，随机初始化 | 0.214 | 0.087 | 0.010 | 0.106 | 0.211 |
+| RegNetX-1.6GF，ImageNet 标签 | 0.980 | 0.390 | −0.043 | 1.000 | 0.562 |
+| V-JEPA 2.1 ViT-B | 0.844 | 0.245 | −0.027 | 0.562 | 1.000 |
+
+RegNetX-1.6GF 与 V-JEPA 2.1 的训练目标与结构均不同，两者的相似度结构彼此一致（线性 CKA 0.562），图 5 中均呈现按类别的分块。本检查点在 1500 步后的相似度结构与两者均不一致，10 近邻准确率与随机初始化同一水平：图 2 与图 3 所示的时间平滑性已经出现，静态内容尚未形成。
