@@ -232,3 +232,13 @@ AI models and processing tasks on the Radxa Dragon Q8B (Snapdragon 8cx Gen 3: fo
 | 6 | 768×768 一路的门控递推 | Cortex-A78 核，与第 5 项合用或另占一核，未定 | 48×48×640，2 相机，60 Hz；每帧约 294 万个元素 | 无 |
 | 7 | 电子防抖（EIS） | Adreno GPU | 未定 | 无 |
 | 8 | HEIC 编码 | 硬件视频编码器 | 每帧一幅 intra-only HEVC | 组件 n |
+
+第 1 项骨干以 Slow SVReg 在视频上预训练（[组件 p](src/components/p_regnetx_integer_replica/README.md)）。图 2 与图 3 给出训练 1500 步后的检查点在两段留出视频上的潜变量轨迹：每帧的 z 在 24×24 个位置上取平均，再投影到该段视频自身的前三个主成分。
+
+[![Chongqing 留出片段上的潜变量轨迹](docs/p_latent_trajectory_chongqing.gif)](docs/p_latent_trajectory_chongqing.mp4)
+
+图 2　留出视频 Chongqing 的 50–65 s。左：编码器的输入；中：池化潜变量的 PC1 与 PC2；右：PC1 至 PC3。颜色表示时间，黑线为最近 2 s 的轨迹。该 60 s 片段上轨迹的锯齿度 J 为 1.31，同结构、随机初始化的编码器为 2.75（J 定义见 Ren et al., 2026，平滑路径的 J 接近 1）。点击动图可打开完整的 60 s 视频。
+
+[![Ipoh 留出片段上的潜变量轨迹](docs/p_latent_trajectory_ipoh.gif)](docs/p_latent_trajectory_ipoh.mp4)
+
+图 3　留出视频 Ipoh 的 50–65 s，版式同图 2。该 60 s 片段上 J 为 1.20，随机初始化的编码器为 1.68。
