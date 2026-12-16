@@ -165,10 +165,18 @@ def imagenette(root: Path) -> tuple[torch.Tensor, np.ndarray, list[str]]:
     return torch.from_numpy(np.stack(images)), np.array(labels), classes
 
 
-def video_frames(root: Path, cache: Path | None) -> tuple[torch.Tensor, torch.Tensor]:
-    """Frames of the held-out videos and, for each, the frame that precedes it in its video."""
+def video_frames(root: Path, cache: Path | None,
+                 datasets: list[str] | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+    """Frames of the held-out videos and, for each, the frame that precedes it in its video; `datasets` names the
+    directories of the data root to read, all of them when None."""
     videos = []
-    for index in sorted(root.glob("*/index.csv")):
+    indices = sorted(root.glob("*/index.csv"))
+    if datasets is not None:
+        missing = sorted(set(datasets) - {index.parent.name for index in indices})
+        if missing:
+            raise SystemExit(f"{root} holds no dataset named {missing}")
+        indices = [index for index in indices if index.parent.name in datasets]
+    for index in indices:
         with open(index) as f:
             for row in csv.DictReader(f):
                 if row["split"] == "eval":
@@ -233,6 +241,8 @@ def main() -> None:
     parser.add_argument("--out", required=True)
     parser.add_argument("--imagenette", help="the directory imagenette2-320")
     parser.add_argument("--clips", help="data root written by prepare_clips.sh, for the frames of held-out videos")
+    parser.add_argument("--datasets", nargs="+", help="directories of the data root whose held-out videos are read; "
+                                                      "all of them by default")
     parser.add_argument("--encoders", nargs="+", default=["ours", "control", "regnetx", "vjepa21"],
                         choices=list(LABELS))
     parser.add_argument("--cache", help="directory that keeps the frames of the held-out videos and the latents of "
@@ -254,7 +264,7 @@ def main() -> None:
         sets["imagenette"] = imagenette(Path(args.imagenette))
         earlier["imagenette"] = sets["imagenette"][0]
     if args.clips:
-        frames, preceding = video_frames(Path(args.clips), cache)
+        frames, preceding = video_frames(Path(args.clips), cache, args.datasets)
         sets["video"] = sets["video_pairs"] = (frames, None, None)
         earlier["video"], earlier["video_pairs"] = frames, preceding
     print("image sets: " + ", ".join(f"{name} {len(v[0])}" for name, v in sets.items()), flush=True)

@@ -84,6 +84,8 @@ def main() -> None:
     parser.add_argument("--out", required=True)
     parser.add_argument("--imagenette", required=True, help="the directory imagenette2-320")
     parser.add_argument("--clips", required=True, help="data root written by prepare_clips.sh")
+    parser.add_argument("--datasets", nargs="+", help="directories of the data root whose held-out videos are read; "
+                                                      "all of them by default")
     parser.add_argument("--cache", required=True, help="the --cache of compare_encoders.py")
     parser.add_argument("--references", nargs="+", default=["regnetx", "vjepa21", "dinov3"],
                         choices=[n for n in LABELS if n not in ("ours", "control")])
@@ -94,7 +96,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     images, labels, _ = imagenette(Path(args.imagenette))
-    frames, preceding = video_frames(Path(args.clips), cache)
+    frames, preceding = video_frames(Path(args.clips), cache, args.datasets)
     sets = {"imagenette": (images, images), "video_pairs": (frames, preceding)}
     reference = {s: {} for s in SETS}
     for s, (first, second) in sets.items():
