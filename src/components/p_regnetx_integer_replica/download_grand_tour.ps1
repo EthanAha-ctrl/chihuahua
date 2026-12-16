@@ -4,6 +4,7 @@
 #   powershell -NoProfile -File download_grand_tour.ps1
 #
 # For each mission and camera: images/<camera>.tar (JPEG frames) and data/<camera>.tar (timestamps).
+# Missions without a data or images directory are skipped and named in download.log.
 # Sequential, resumable, rate-limited; each file is checked against the SHA-256 the Hub reports.
 # Stops on the first failure with the reason in download.log. -WaitPids delays the start until the
 # listed processes have exited, so that it can queue behind another download under one rate cap.
@@ -40,6 +41,10 @@ $missions = @(Get-Tree '' | Where-Object type -eq 'directory' | ForEach-Object p
 $drive = (Get-Item $Root).PSDrive.Name
 Write-Log "start: $($missions.Count) missions, cameras $Cameras, rate $Rate"
 foreach ($m in $missions) {
+    # Some missions hold only point_cloud_maps; they are logged and skipped.
+    $subs = @(Get-Tree $m | Where-Object type -eq 'directory' | ForEach-Object { Split-Path $_.path -Leaf })
+    $missing = @('data', 'images' | Where-Object { $subs -notcontains $_ })
+    if ($missing.Count) { Write-Log "skip $m, no $($missing -join ', ') (has $($subs -join ', '))"; continue }
     foreach ($sub in 'data', 'images') {
         $files = @(Get-Tree "$m/$sub" | Where-Object { $_.type -eq 'file' -and $cams -contains [IO.Path]::GetFileNameWithoutExtension($_.path) })
         if ($files.Count -ne $cams.Count) { Write-Log "ERROR $m/$sub has $($files.Count) of $($cams.Count) camera files"; exit 1 }

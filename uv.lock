@@ -437,7 +437,8 @@ dependencies = [
     { name = "torch", version = "2.14.1+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
     { name = "trimesh" },
-    { name = "warp-lang" },
+    { name = "warp-lang", version = "1.20.0", source = { registry = "https://pypi.nvidia.com/" }, marker = "sys_platform != 'darwin' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "warp-lang", version = "1.20.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
 ]
 
 [package.dev-dependencies]
@@ -447,6 +448,7 @@ hexagon-host = [
     { name = "onnxruntime" },
     { name = "pyarrow" },
     { name = "safetensors" },
+    { name = "soundfile" },
     { name = "torch", version = "2.14.1+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "(sys_platform == 'linux' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host') or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform != 'linux' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host') or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
     { name = "transformers" },
@@ -460,6 +462,11 @@ hexagon-tflite = [
     { name = "sng4onnx" },
     { name = "tensorflow" },
     { name = "tokenizers" },
+]
+vision-pretrain = [
+    { name = "nvidia-dali-cuda130" },
+    { name = "timm" },
+    { name = "transformers" },
 ]
 
 [package.metadata]
@@ -496,6 +503,7 @@ hexagon-host = [
     { name = "onnxruntime", specifier = "==1.26.0" },
     { name = "pyarrow", specifier = ">=18" },
     { name = "safetensors", specifier = ">=0.6" },
+    { name = "soundfile", specifier = ">=0.13" },
     { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.9" },
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.9", index = "https://download.pytorch.org/whl/cu130" },
     { name = "transformers", specifier = ">=4.57" },
@@ -509,6 +517,11 @@ hexagon-tflite = [
     { name = "sng4onnx", specifier = ">=1.0" },
     { name = "tensorflow", specifier = ">=2.20" },
     { name = "tokenizers", specifier = ">=0.20" },
+]
+vision-pretrain = [
+    { name = "nvidia-dali-cuda130", specifier = ">=2.4", index = "https://pypi.nvidia.com/" },
+    { name = "timm", specifier = ">=1.0" },
+    { name = "transformers", specifier = ">=4.56" },
 ]
 
 [[package]]
@@ -1159,11 +1172,11 @@ name = "httpx2"
 version = "2.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anyio", marker = "sys_platform != 'emscripten'" },
-    { name = "httpcore2", marker = "sys_platform != 'emscripten'" },
-    { name = "httpx2-jsfetch", marker = "sys_platform == 'emscripten'" },
+    { name = "anyio", marker = "sys_platform != 'emscripten' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "httpcore2", marker = "sys_platform != 'emscripten' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "httpx2-jsfetch", marker = "sys_platform == 'emscripten' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
     { name = "idna" },
-    { name = "truststore", marker = "sys_platform != 'emscripten'" },
+    { name = "truststore", marker = "sys_platform != 'emscripten' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
     { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4b/4d/9ed9d75337432185bb42e00b615ad6054db6a9e09157533cce0cc71ce824/httpx2-2.18.0.tar.gz", hash = "sha256:a979cb9e0b67d5de238b5abb039f5342c2501fd2d09772843947ebe7bc699601", size = 106421, upload-time = "2026-12-04T11:08:50.931Z" }
@@ -1188,12 +1201,12 @@ dependencies = [
     { name = "click" },
     { name = "filelock" },
     { name = "fsspec" },
-    { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'" },
+    { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
     { name = "httpx2" },
     { name = "packaging" },
     { name = "pyyaml" },
     { name = "tqdm", version = "4.67.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
-    { name = "tqdm", version = "4.70.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host'" },
+    { name = "tqdm", version = "4.70.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' or extra != 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
     { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9a/b4/9d87161553cb75dcb73febe30cea671184d19270fed18ed45508f4a0f8fe/huggingface_hub-2.6.0.tar.gz", hash = "sha256:791b73d55fb6f9a9472398f85d95497934d4c9edf22ac100dbd6053ba5fa6dcb", size = 1088215, upload-time = "2026-12-04T13:42:28.383Z" }
@@ -1482,6 +1495,24 @@ wheels = [
 ]
 
 [[package]]
+name = "libcst"
+version = "1.9.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/02/c0/098e5c91ff1537f00c85a6438b6cb1863d17144680cc91f47c87f104a200/libcst-1.9.0.tar.gz", hash = "sha256:087b58a9afe076bb08e2d726478e1f16cb928d67ffa9092817e033c335de522a", size = 914739, upload-time = "2026-07-29T21:28:43.153Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b0/bb/d22c37c33dfe18084634f5ef89f8f0749ffe7b6e0ad312722aafd86bbbdb/libcst-1.9.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:cd1a3500c41784075c4946a995d5ad89f68fa0d226b63ff3c4d78f6ea6dd23e5", size = 2043159, upload-time = "2026-07-29T19:24:49.013Z" },
+    { url = "https://files.pythonhosted.org/packages/10/b8/2dedef84d72e7271119217503b69ed6dc5d0b2077685e163caae669d9c70/libcst-1.9.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:611cebd3bbc2014576f4dcc7b845b3c594c96ddc287a3db9b78f22eff156a7d3", size = 2203245, upload-time = "2026-07-29T19:24:50.399Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/90/e02ac2dad647423f947bb11f8322bfdba8ccfdd380e6c7b695add2d1acd4/libcst-1.9.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:8d731abe1307720ea1a52d447555e8443a6d130e0e520243c0634a58f6edbc9d", size = 2255388, upload-time = "2026-07-29T19:24:52.21Z" },
+    { url = "https://files.pythonhosted.org/packages/13/5f/6089a51518cfd2ff40950eb26bcc36951d7b6d4f4213568aa0290265aff7/libcst-1.9.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:8bc5351d92ca6ac1cc32e097700e1161ad1ceaa4d9b2cca5abadb1e94576b325", size = 2268982, upload-time = "2026-07-29T19:24:53.562Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/78/26881ec466fb70cbc129dca26ccb5a52a0061face2c5822e4b61f00f9699/libcst-1.9.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:03165a264653bb77f6a11b412ae09c08bdb0c25864f3b8d42b816ac64b9d4b9e", size = 2378174, upload-time = "2026-07-29T19:24:55.175Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/7a/a4dba5f11faf12a12ffba06d18019987851aab33b590242a602ffd4fb1bd/libcst-1.9.0-cp312-cp312-win_amd64.whl", hash = "sha256:b755ed4a4bc2faee849b54820023137d60d4c199e0a0822f0ff0c1bc49e49b48", size = 2103462, upload-time = "2026-07-29T19:24:56.966Z" },
+    { url = "https://files.pythonhosted.org/packages/f5/13/57cb129093e0d6744b3c914ba6cbbdf51ed1b2c823882936c553a3a0cf1b/libcst-1.9.0-cp312-cp312-win_arm64.whl", hash = "sha256:6e50576bad7d56459d9792cd0b0dfe5469dad13646e9a9c0a8b1ba20b269f332", size = 1979825, upload-time = "2026-07-29T19:24:58.403Z" },
+]
+
+[[package]]
 name = "libusb-package"
 version = "1.0.30.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1512,6 +1543,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/4c/72/22b6449e15bec4cc86c62b659e6c625ab777d01e87aaec717ecef440f87a/llvmlite-0.50.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d501e5103076b9a14be885d2574dc2f6793171aa54a853d1244e011d476f1399", size = 59696588, upload-time = "2026-09-29T18:43:04.763Z" },
     { url = "https://files.pythonhosted.org/packages/64/70/f395702c20b514363061055b5bdebe3513e544139e6d412a5c86e8ea0b30/llvmlite-0.50.0-cp312-cp312-win_amd64.whl", hash = "sha256:c20595cc3a76e3c85140fdafbf9246c732ddf8e0e646ba2f4e4881f87567300d", size = 41865553, upload-time = "2026-09-29T18:43:08.29Z" },
     { url = "https://files.pythonhosted.org/packages/a6/86/9cde7ac29e183e994dd2d67c998752c66ff6d714ca61837428e1896c3cc9/llvmlite-0.50.0-cp312-cp312-win_arm64.whl", hash = "sha256:4b78a8b669eda09ca1ff4c1a75003023912092974d3e771d1da0777f1b383bdf", size = 37441845, upload-time = "2026-09-29T18:43:12.054Z" },
+]
+
+[[package]]
+name = "makefun"
+version = "1.16.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7b/cf/6780ab8bc3b84a1cce3e4400aed3d64b6db7d5e227a2f75b6ded5674701a/makefun-1.16.0.tar.gz", hash = "sha256:e14601831570bff1f6d7e68828bcd30d2f5856f24bad5de0ccb22921ceebc947", size = 73565, upload-time = "2025-05-09T15:00:42.313Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b7/c0/4bc973defd1270b89ccaae04cef0d5fa3ea85b59b108ad2c08aeea9afb76/makefun-1.16.0-py2.py3-none-any.whl", hash = "sha256:43baa4c3e7ae2b17de9ceac20b669e9a67ceeadff31581007cca20a07bbe42c4", size = 22923, upload-time = "2025-05-09T15:00:41.042Z" },
 ]
 
 [[package]]
@@ -1683,7 +1723,8 @@ dependencies = [
     { name = "tyro" },
     { name = "viser" },
     { name = "wandb" },
-    { name = "warp-lang" },
+    { name = "warp-lang", version = "1.20.0", source = { registry = "https://pypi.nvidia.com/" }, marker = "sys_platform != 'darwin' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "warp-lang", version = "1.20.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
 ]
 
 [package.metadata]
@@ -1889,7 +1930,8 @@ dependencies = [
     { name = "mujoco" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' or extra != 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
-    { name = "warp-lang" },
+    { name = "warp-lang", version = "1.20.0", source = { registry = "https://pypi.nvidia.com/" }, marker = "sys_platform != 'darwin' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "warp-lang", version = "1.20.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6f/d8/00a4917ffc224692c5f5bd556df840bccd7160bb67ac345f2f4c2be51bc0/mujoco_warp-3.16.0.tar.gz", hash = "sha256:0852a1facaa97ddc9697e9818cf0e16cf4bbc893f95dab7b61b01882b1c79ee0", size = 2213907, upload-time = "2026-10-14T10:30:10.439Z" }
 wheels = [
@@ -2177,12 +2219,63 @@ wheels = [
 ]
 
 [[package]]
+name = "nvidia-dali-cuda130"
+version = "2.4.0"
+source = { registry = "https://pypi.nvidia.com/" }
+dependencies = [
+    { name = "astunparse" },
+    { name = "gast" },
+    { name = "libcst" },
+    { name = "makefun" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' or extra != 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
+    { name = "nvidia-libnvcomp-cu13" },
+    { name = "nvidia-nvimgcodec-cu13", extra = ["all"] },
+    { name = "nvtx" },
+    { name = "optree" },
+    { name = "packaging" },
+    { name = "six" },
+]
+wheels = [
+    { url = "https://pypi.nvidia.com/nvidia-dali-cuda130/nvidia_dali_cuda130-2.4.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:369bb7d2b628e4e07aa4cbb0b36cf7ff882f8736d94289dc839dfff6818eccd0" },
+    { url = "https://pypi.nvidia.com/nvidia-dali-cuda130/nvidia_dali_cuda130-2.4.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:fbfd3204b55924bfc53354bff766bcf37165f8bca1674c59ad4ffd8096898877" },
+]
+
+[[package]]
+name = "nvidia-libnvcomp-cu13"
+version = "5.3.0.16"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/72/3e/eafc9f8537b823fe0f2c3bc3dce31110b68d901024a57a472f0a5c975971/nvidia_libnvcomp_cu13-5.3.0.16-py3-none-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:2aa7a981b87159d4fcf9865af8270ff99cab94eb5aeac5be2c1cff91ddc6f6db", size = 28314127, upload-time = "2026-07-14T21:05:57.864Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/50/df4132c3e4171462130ddfc793e042fb8724d68249f14c16eff44236d5d2/nvidia_libnvcomp_cu13-5.3.0.16-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8bf2594c9a3d83bf485c95bffa8ac6406d98b5407ca9e8d9bef5e8fb5d6f5116", size = 28501375, upload-time = "2026-07-14T21:06:23.41Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/02/61dbc3791452e9aa402815e44073cc846c51e8ddca8b2d01b360095b5380/nvidia_libnvcomp_cu13-5.3.0.16-py3-none-win_amd64.whl", hash = "sha256:34824f687625a48f1fcaeed9b4bd08935d88583ff5fc4811beca1c9a50e343b9", size = 19880933, upload-time = "2026-07-14T21:06:51.311Z" },
+]
+
+[[package]]
 name = "nvidia-nccl-cu13"
 version = "2.30.7"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d1/21/a73174c6157101bdf1ffc22b517f76ff0082613989dd9bc8f43e8034caac/nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_aarch64.whl", hash = "sha256:ca786ffa5a647c75d4d1f5cc72a6c4f537947e2ba8823d7c8aaf768e7a7b9f77", size = 215983881, upload-time = "2026-06-09T03:23:15.633Z" },
     { url = "https://files.pythonhosted.org/packages/3f/34/c500f90c7ae641b8e0f98965b36b8a7ac79cc8b296e8d251fe3eb592ee54/nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl", hash = "sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50", size = 215965170, upload-time = "2026-06-09T03:23:39.73Z" },
+]
+
+[[package]]
+name = "nvidia-nvimgcodec-cu13"
+version = "0.9.0.20"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1e/d1/4374efbfddfe9f0229f12be20baec79e825d9ab24b7ee0ea840130e72161/nvidia_nvimgcodec_cu13-0.9.0.20-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:2be8a4eb90f092bb7f21321d75c0f6bb48df412055e16eddedc2a55348f4936c", size = 23645131, upload-time = "2026-07-14T17:42:45.684Z" },
+    { url = "https://files.pythonhosted.org/packages/29/56/f0c9e0f5f7f8e99aa85dcf11dfb0f6142651640dc80d8fcefd0093dbd96c/nvidia_nvimgcodec_cu13-0.9.0.20-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:b59bbb223d11065abb7da81e27a2015d15db5d5535639cdc5050e4154a00800a", size = 25044224, upload-time = "2026-07-14T17:43:02.903Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/8c/7ce9e5962fd7534aa99ff6be18142038e92e64c32fe6092f742ea52d8821/nvidia_nvimgcodec_cu13-0.9.0.20-py3-none-win_amd64.whl", hash = "sha256:dc613efa84998823bbbb20ec1bfc39b4b316c3cd08f729c3ae6e5f77d8670f1e", size = 11965615, upload-time = "2026-07-14T17:43:25.379Z" },
+]
+
+[package.optional-dependencies]
+all = [
+    { name = "nvidia-libnvcomp-cu13" },
+    { name = "nvidia-nvjpeg" },
+    { name = "nvidia-nvjpeg2k-cu13" },
+    { name = "nvidia-nvtiff-cu13" },
 ]
 
 [[package]]
@@ -2197,12 +2290,43 @@ wheels = [
 ]
 
 [[package]]
+name = "nvidia-nvjpeg"
+version = "13.3.3.94"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f3/56/85801dc1ac29b61a577d92a696ee0d3d59d0c5dea6908204401db2b04722/nvidia_nvjpeg-13.3.3.94-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:06980b676d244d1fb9746d484fd0551e1f444b5d33ed7b28b40cf8dbb6cdefe6", size = 4789988, upload-time = "2026-12-07T17:12:30.85Z" },
+    { url = "https://files.pythonhosted.org/packages/35/3c/421affcf90bf9365da825c6e84f329383623e3382a48bb12f633e4a62224/nvidia_nvjpeg-13.3.3.94-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:413d0c11c71efa7bb4e846884a9d9c43fd57919cdb565437fdd7ad17e8022333", size = 4499916, upload-time = "2026-12-07T17:12:36.61Z" },
+    { url = "https://files.pythonhosted.org/packages/74/cb/123752099fba74da33237a617e5b9680422b7fa4168da445fc9f897c6a68/nvidia_nvjpeg-13.3.3.94-py3-none-win_amd64.whl", hash = "sha256:9ec593010bb4447d46a9e6d7db06872f82af32d01abb7dcaac7653d6c871c4f8", size = 3702529, upload-time = "2026-12-07T17:17:14.935Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/80/3a14b09c2483e0032b2330df3bacd9d1636ec52a44794da29df4004806e1/nvidia_nvjpeg-13.3.3.94-py3-none-win_arm64.whl", hash = "sha256:eb79dcea96dec491dd19d1d73c2024f41d0690b2e302d3c57726df1868194a12", size = 3705165, upload-time = "2026-12-07T17:21:52.33Z" },
+]
+
+[[package]]
+name = "nvidia-nvjpeg2k-cu13"
+version = "0.12.0.58"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/db/8e/98c225e0e539a571b78c311467fcb2039a29a6284cf8ca0123ca75c0d30f/nvidia_nvjpeg2k_cu13-0.12.0.58-py3-none-manylinux2014_aarch64.whl", hash = "sha256:501f5944321b1b440e96affef2faf5cea5ad3910abe7f3bd43c4faaa13f72247", size = 4629421, upload-time = "2026-10-28T21:38:18.569Z" },
+    { url = "https://files.pythonhosted.org/packages/49/ba/85220e91ab925f8a5d082afb4e416d6df20d6013e8eb46b1a453e663d375/nvidia_nvjpeg2k_cu13-0.12.0.58-py3-none-manylinux2014_x86_64.whl", hash = "sha256:ab7792d78611c86e74fc797f49d92fc4ad329214aac3b42fa0f43efa073f09e8", size = 4232216, upload-time = "2026-10-28T21:38:37.792Z" },
+    { url = "https://files.pythonhosted.org/packages/65/73/0186ee814fc6459466f6d7fc1e303f919cc161c334d752b032aaabb5b1ce/nvidia_nvjpeg2k_cu13-0.12.0.58-py3-none-win_amd64.whl", hash = "sha256:cd6c7aec597daf98d7a768aecb336da49cc28bcaf56a5bc675702e725a31c793", size = 3706659, upload-time = "2026-10-28T21:39:00.437Z" },
+]
+
+[[package]]
 name = "nvidia-nvshmem-cu13"
 version = "3.4.5"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/dc/0f/05cc9c720236dcd2db9c1ab97fff629e96821be2e63103569da0c9b72f19/nvidia_nvshmem_cu13-3.4.5-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:6dc2a197f38e5d0376ad52cd1a2a3617d3cdc150fd5966f4aee9bcebb1d68fe9", size = 60215947, upload-time = "2025-09-06T00:32:20.022Z" },
     { url = "https://files.pythonhosted.org/packages/3c/35/a9bf80a609e74e3b000fef598933235c908fcefcef9026042b8e6dfde2a9/nvidia_nvshmem_cu13-3.4.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:290f0a2ee94c9f3687a02502f3b9299a9f9fe826e6d0287ee18482e78d495b80", size = 60412546, upload-time = "2025-09-06T00:32:41.564Z" },
+]
+
+[[package]]
+name = "nvidia-nvtiff-cu13"
+version = "0.9.0.86"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/45/7d/cb7eb3aba407cc248aaa4c3d5470f4179fb4b30df32fae634d0ca56db073/nvidia_nvtiff_cu13-0.9.0.86-py3-none-manylinux2014_aarch64.whl", hash = "sha256:5f88ba13a93482c31e05a405f833fd1f2194b5814dd9739410168bae1954fb69", size = 2768798, upload-time = "2026-10-28T21:53:38.96Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/00/ce6e468ec82f8c451ccfcdc535d02236a3bb02092b3d77efedc47eedd8dd/nvidia_nvtiff_cu13-0.9.0.86-py3-none-manylinux2014_x86_64.whl", hash = "sha256:192303a9024ac0cb04c5c2dd2393b57042453b0e72528584c83f7c4073278e94", size = 2554400, upload-time = "2026-10-28T21:54:01.792Z" },
+    { url = "https://files.pythonhosted.org/packages/98/0b/ebef234b67520056f6cceb7967bfdc2cdc57ed4b4989f77a32d0ab11335a/nvidia_nvtiff_cu13-0.9.0.86-py3-none-win_amd64.whl", hash = "sha256:7d10c901c4a7fd127969cb15683a16acf8cdb515eddf706d75d0b1fbd5d48da2", size = 1982198, upload-time = "2026-10-28T21:54:25.069Z" },
 ]
 
 [[package]]
@@ -2213,6 +2337,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/c2/f3/d86c845465a2723ad7e1e5c36dcd75ddb82898b3f53be47ebd429fb2fa5d/nvidia_nvtx-13.0.85-py3-none-manylinux1_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:4936d1d6780fbe68db454f5e72a42ff64d1fd6397df9f363ae786930fd5c1cd4", size = 148047, upload-time = "2025-09-04T08:29:01.761Z" },
     { url = "https://files.pythonhosted.org/packages/a8/64/3708a90d1ebe202ffdeb7185f878a3c84d15c2b2c31858da2ce0583e2def/nvidia_nvtx-13.0.85-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:cb7780edb6b14107373c835bf8b72e7a178bac7367e23da7acb108f973f157a6", size = 148878, upload-time = "2025-09-04T08:28:53.627Z" },
     { url = "https://files.pythonhosted.org/packages/d2/50/0e2220f8620a177de994211186ffc5bfa9f2ce1e1282797f8f90096f9f88/nvidia_nvtx-13.0.85-py3-none-win_amd64.whl", hash = "sha256:d66ea44254dd3c6eacc300047af6e1288d2269dd072b417e0adffbf479e18519", size = 137066, upload-time = "2025-09-04T08:39:25.649Z" },
+]
+
+[[package]]
+name = "nvtx"
+version = "0.2.17"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3e/da/1772bc74e1b59a89be009180d48477489e417dbc191404ee7612cddff8e3/nvtx-0.2.17.tar.gz", hash = "sha256:b8509031d0a92ae17a6d1038348fe2274dbfea14c7083eb8d139dd6905228633", size = 195896, upload-time = "2026-11-04T17:53:53.459Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b1/4d/49dd453a3d422c108a30bd6e798428d48180746fb7caed9e9ac970346b4c/nvtx-0.2.17-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:35f32fb053dbc58e575860eb918fe961be86b488d53dbd2e4e74e821cc7f91f3", size = 2991916, upload-time = "2026-11-04T18:01:38.723Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/ea/44672528fa73f95c1ea7ebfb6857f5196a66b087b4f190b097c548c1c8e9/nvtx-0.2.17-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0e0cb246479351c333a55edcab10c2b452a018c8ee022d640741154c85121166", size = 3050476, upload-time = "2026-11-04T18:00:27.704Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/68/d2753c4b01e11977c0dab0eb3cc7913cf34b0bee4fe376ffc45b1413143e/nvtx-0.2.17-cp312-cp312-win_amd64.whl", hash = "sha256:eb1294f3b06635c1909d46b303c1a1155a103ecd53a0a74e9404b5571ca7216b", size = 416889, upload-time = "2026-11-04T17:59:44.826Z" },
+    { url = "https://files.pythonhosted.org/packages/b1/7e/6e4a3faa1bb07e89595398974d5a5a2750289d1bad35d18f83a286fb4281/nvtx-0.2.17-cp312-cp312-win_arm64.whl", hash = "sha256:de7ae9972d7640bae9b203e1df36c76bf890287fd7eee69ef96e8b6e109b4881", size = 382155, upload-time = "2026-11-04T17:59:20.911Z" },
 ]
 
 [[package]]
@@ -2946,7 +3082,7 @@ name = "pyobjc-framework-cocoa"
 version = "13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pyobjc-core", marker = "sys_platform != 'linux' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "pyobjc-core", marker = "sys_platform == 'darwin' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/30/50/55a8779d35f1f86d795264cbd6fe62e35b2cf4fb8343fc888e99268c988a/pyobjc_framework_cocoa-13.0.tar.gz", hash = "sha256:bb7a23941fc8d7866578dbc84e56140efd343a1d28510f530dd1dbf80807daf4", size = 3135308, upload-time = "2026-10-30T10:46:03.982Z" }
 wheels = [
@@ -3529,6 +3665,23 @@ wheels = [
 ]
 
 [[package]]
+name = "timm"
+version = "1.0.32"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "huggingface-hub" },
+    { name = "pyyaml" },
+    { name = "safetensors" },
+    { name = "torch", version = "2.14.1+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "torchvision" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/18/e7/e69a5f5baa5d01d75ae060c96a3ec331b9b18fc6c60fa1e4da50ed9701ee/timm-1.0.32.tar.gz", hash = "sha256:f9d2e6f7132250779967ffbe79bfd9502aa45f10ea69eb1b4c73e9840cfd2041", size = 2755756, upload-time = "2026-12-08T19:31:24.22Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d2/f7/de5b8fb7ec8c0594dc1424e81941e597d511473edcd68417fd5ba406a9db/timm-1.0.32-py3-none-any.whl", hash = "sha256:62ed7f30d6826e4eef86d47e9d3f922282547343924dfd0e3d39467572a6d123", size = 2814562, upload-time = "2026-12-08T19:31:22.164Z" },
+]
+
+[[package]]
 name = "tokenizers"
 version = "0.23.3"
 source = { registry = "https://pypi.org/simple" }
@@ -3806,13 +3959,15 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "huggingface-hub" },
     { name = "kernels" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" } },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' or extra != 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
     { name = "packaging" },
     { name = "pyyaml" },
     { name = "regex" },
     { name = "safetensors" },
     { name = "tokenizers" },
-    { name = "tqdm", version = "4.70.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "tqdm", version = "4.67.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
+    { name = "tqdm", version = "4.70.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' or extra != 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
     { name = "typer" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/1b/01/451315684bf7dd2bb940db897428d7af04d32063456c4e5e8e32c46b6e79/transformers-5.26.0.tar.gz", hash = "sha256:0465a77e99685ac4770c6d5d1eb259556378f3a48ad9a59726e4dd148d65d666", size = 11091512, upload-time = "2026-12-04T02:08:51.069Z" }
@@ -3869,7 +4024,7 @@ version = "0.29.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
-    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
     { name = "pydantic" },
     { name = "rich" },
     { name = "shellingham" },
@@ -4010,9 +4165,13 @@ wheels = [
 name = "warp-lang"
 version = "1.20.0"
 source = { registry = "https://pypi.nvidia.com/" }
+resolution-markers = [
+    "sys_platform == 'linux'",
+    "sys_platform != 'darwin' and sys_platform != 'linux'",
+]
 dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' or extra != 'group-27-chihuahua-endpoint-geometry-hexagon-tflite'" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform != 'darwin' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite') or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform != 'darwin' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host') or (sys_platform != 'darwin' and extra != 'group-27-chihuahua-endpoint-geometry-hexagon-tflite') or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
 ]
 wheels = [
     { url = "https://pypi.nvidia.com/warp-lang/warp_lang-1.20.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:6401f923629b5a68fbccb1ef291489aa33ccd69b374efc8f91faf94eadc9a737" },
@@ -4020,6 +4179,25 @@ wheels = [
     { url = "https://pypi.nvidia.com/warp-lang/warp_lang-1.20.0-py3-none-manylinux_2_34_aarch64.whl", hash = "sha256:2bda124b117b4d3757cde20eb02443adc59cc614e1ff44f60c322d14f937442c" },
     { url = "https://pypi.nvidia.com/warp-lang/warp_lang-1.20.0-py3-none-win_amd64.whl", hash = "sha256:2c4dbffd10bf90e3cfb7e2bf5d32f41447baec97de70d323abb5d8e53f573439" },
     { url = "https://pypi.nvidia.com/warp-lang/warp_lang-1.20.0-py3-none-win_arm64.whl", hash = "sha256:1739d8b7d347f0328afb06353fd9ff46d4d1c8d1ba1508b7800afe7036e90f72" },
+]
+
+[[package]]
+name = "warp-lang"
+version = "1.20.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "sys_platform == 'darwin'",
+]
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'darwin' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite') or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'darwin' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host') or (sys_platform == 'darwin' and extra != 'group-27-chihuahua-endpoint-geometry-hexagon-tflite') or (extra == 'group-27-chihuahua-endpoint-geometry-hexagon-host' and extra == 'group-27-chihuahua-endpoint-geometry-hexagon-tflite')" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5c/b8/f6609c389af8dc8694e61b89d8ef75c1fbd04e4bd178082b42aa2826cee0/warp_lang-1.20.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:6401f923629b5a68fbccb1ef291489aa33ccd69b374efc8f91faf94eadc9a737", size = 28697462, upload-time = "2026-11-30T23:29:06.106Z" },
+    { url = "https://files.pythonhosted.org/packages/51/da/1a46de14d3a2ac39e57d82291022bfc30af3f33a9a17b1dfb2ba2ba02e08/warp_lang-1.20.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:18ac0c593fbb9f2686639daf7919f5fbbdb267800799193a279b760c3cba2ef0", size = 150140619, upload-time = "2026-11-30T23:29:37.362Z" },
+    { url = "https://files.pythonhosted.org/packages/25/5a/909271219b89e6902462140e8750ee67d3c7ba133a8b953d89e65979af21/warp_lang-1.20.0-py3-none-manylinux_2_34_aarch64.whl", hash = "sha256:2bda124b117b4d3757cde20eb02443adc59cc614e1ff44f60c322d14f937442c", size = 148643711, upload-time = "2026-11-30T23:30:39.711Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/35/6e638a05baaea0cae61eb389d94e6adebb5329e38ad869bee929eec55c0e/warp_lang-1.20.0-py3-none-win_amd64.whl", hash = "sha256:2c4dbffd10bf90e3cfb7e2bf5d32f41447baec97de70d323abb5d8e53f573439", size = 135775984, upload-time = "2026-11-30T23:31:15.162Z" },
+    { url = "https://files.pythonhosted.org/packages/96/7f/2e4d7c2d2c7a22a34d81ac7df2be08a7ccea36c00caa952873e20aa5471b/warp_lang-1.20.0-py3-none-win_arm64.whl", hash = "sha256:1739d8b7d347f0328afb06353fd9ff46d4d1c8d1ba1508b7800afe7036e90f72", size = 124699550, upload-time = "2026-11-30T23:32:27.074Z" },
 ]
 
 [[package]]

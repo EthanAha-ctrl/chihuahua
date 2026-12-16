@@ -37,6 +37,13 @@ hexagon-host = [
     "safetensors>=0.6",
     "huggingface-hub>=0.36",
     "pyarrow>=18",
+    "soundfile>=0.13",
+]
+# Component p: video decoding on the GPU for the pretraining of the encoder.
+vision-pretrain = [
+    "nvidia-dali-cuda130>=2.4",
+    "timm>=1.0",
+    "transformers>=4.56",
 ]
 # Component o, path 8b: ONNX -> TFLite conversion and full-integer quantization.
 hexagon-tflite = [
@@ -77,3 +84,4 @@ ai4animation = { path = "reference/ai4animationpy", editable = true }
 mjlab = { path = "reference/mjlab", editable = true }
 torch = { index = "pytorch-cu130", marker = "sys_platform == 'linux'" }
 warp-lang = { index = "nvidia", marker = "sys_platform == 'linux'" }
+nvidia-dali-cuda130 = { index = "nvidia" }
