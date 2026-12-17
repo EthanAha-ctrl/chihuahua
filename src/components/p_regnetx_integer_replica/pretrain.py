@@ -32,7 +32,7 @@ import torch.nn.functional as F
 
 from dyt_regnet import DyTAttentionBlock, DyTRegNetXEncoder
 from nf_regnet import NFRegNetXEncoder
-from pretrain_loss import LossConfig, VelocityField, integrate, total_loss
+from pretrain_loss import CrossViewPredictor, LossConfig, VelocityField, integrate, total_loss
 
 FRAME_SIDE = 768
 GLOBAL_SIDE = 384
@@ -88,11 +88,11 @@ def encode(encoder: torch.nn.Module, view: torch.Tensor, dt: torch.Tensor, gamma
     return integrate(head, view.shape[1] - 1, dt, gamma_max)
 
 
-def step_loss(encoder, field, clips, dt, views, cfg: LossConfig, generator, bank=None) -> dict[str, torch.Tensor]:
+def step_loss(encoder, field, clips, dt, views, cfg: LossConfig, generator, bank=None, predictor=None) -> dict[str, torch.Tensor]:
     view_global, view_local, cells = make_views(clips, views, generator)
     z_global, gamma = encode(encoder, view_global, dt, cfg.gamma_max)
     z_local, _ = encode(encoder, view_local, dt.repeat_interleave(views), cfg.gamma_max)
-    terms = total_loss(z_global, z_local, dt, cells, views, field, cfg, generator, bank)
+    terms = total_loss(z_global, z_local, dt, cells, views, field, cfg, generator, bank, predictor)
     relative = gamma.detach() / cfg.gamma_max ** (dt / (1.0 / 60.0)).view(-1, 1, 1, 1, 1)
     terms["gate_mean"] = relative.mean()
     terms["gate_saturated"] = (relative > 0.9).float().mean()
@@ -107,10 +107,11 @@ def build(args, device):
         encoder = NFRegNetXEncoder(args.width)
     else:
         DyTAttentionBlock.fused = not args.attention_fp32
-        encoder = DyTRegNetXEncoder(args.width, placement=args.norm.removeprefix("dyt_"), attention=args.attention)
+        encoder = DyTRegNetXEncoder(args.width, placement=args.norm.removeprefix("dyt_"), attention=args.attention,
+                                    stage4=args.stage4_width)
     if args.trunk == "regnet":  # the tubelet convolution of V-JEPA 2.1 has five dimensions and keeps its layout
         encoder = encoder.to(device).to(memory_format=torch.channels_last)
-    field = VelocityField(args.width, LossConfig.embedding).to(device)
+    field = VelocityField(args.width, LossConfig.embedding, args.predictor_width or None).to(device)
     decay = encoder.decay_parameters()
     decay_ids = {id(p) for p in decay}
     rest = [p for p in encoder.parameters() if id(p) not in decay_ids and p.requires_grad] + list(field.parameters())
@@ -154,14 +155,14 @@ def bench(args, device) -> None:
 
 
 @torch.no_grad()
-def evaluate(encoder, field, held_out, cfg, device) -> dict[str, float]:
+def evaluate(encoder, field, held_out, cfg, device, predictor=None) -> dict[str, float]:
     """Mean of every term over the fixed held-out batches, with fixed noise, horizons and crops. The batches hold
     EVAL_BATCH clips and EVAL_VIEWS local views whatever the training uses, so that runs compare."""
     encoder.eval()
     generator = torch.Generator(device=device).manual_seed(1234)
     sums: dict[str, float] = {}
     for clips, dt in held_out:
-        terms = step_loss(encoder, field, clips.to(device), dt.to(device), EVAL_VIEWS, cfg, generator)
+        terms = step_loss(encoder, field, clips.to(device), dt.to(device), EVAL_VIEWS, cfg, generator, predictor=predictor)
         terms.pop("pooled_state")
         for key, value in terms.items():
             sums[key] = sums.get(key, 0.0) + value.item()
@@ -207,8 +208,10 @@ class Average:
 def train(args, device) -> None:
     from pretrain_data import ClipStream
 
-    # the held-out loss always uses the reference weights, so that runs stay comparable; gamma_max belongs to the model
-    cfg = LossConfig(gamma_max=args.gamma_max)
+    # the held-out loss always uses the reference weights, so that runs stay comparable; gamma_max and the form of the
+    # cross-view terms belong to the model. The dense and pooled terms of a directed run are regression errors of
+    # the predictor and do not compare with those of a symmetric run.
+    cfg = LossConfig(gamma_max=args.gamma_max, directed=args.directed)
     train_cfg = replace(cfg, lam=args.lam, beta=args.beta, mu=args.mu, nu=args.nu, directions=args.directions,
                         spectral=args.spectral, globalvar=args.globalvar, single_centring=args.single_centring)
     bank = None  # pooled states of the clips of earlier steps, newest first
@@ -217,6 +220,11 @@ def train(args, device) -> None:
     torch.manual_seed(args.seed)
     generator = torch.Generator(device=device).manual_seed(args.seed)
     encoder, field, optimizer = build(args, device)
+    predictor = None
+    if args.directed:
+        predictor = CrossViewPredictor(args.width, args.predictor_width or None).to(device)
+        optimizer.add_param_group({"params": list(predictor.parameters()), "weight_decay": 0.0})
+    trained = [m for m in (encoder, field, predictor) if m is not None]
     frames = args.unroll + 1
     train_stream = ClipStream(Path(args.data), "train", frames, device.index, args.seed, names=args.datasets)
     eval_stream = ClipStream(Path(args.data), "eval", EVAL_UNROLL + 1, device.index, 1000, shuffle=True,
@@ -233,8 +241,8 @@ def train(args, device) -> None:
 
     def record_evaluation(split: str, step: int) -> None:
         for name, batches in held_out.items():
-            record({"split": split, "dataset": name, "step": step, **evaluate(encoder, field, batches, cfg, device)})
-    average = Average([encoder, field], args.ema) if args.ema > 0 else None
+            record({"split": split, "dataset": name, "step": step, **evaluate(encoder, field, batches, cfg, device, predictor)})
+    average = Average(trained, args.ema) if args.ema > 0 else None
     (out / "config.json").write_text(json.dumps({"args": vars(args), "loss": asdict(cfg), "train_loss": asdict(train_cfg)}, indent=2))
 
     def learning_rate(step: int) -> float:
@@ -259,7 +267,7 @@ def train(args, device) -> None:
             group["lr"] = learning_rate(step - 1)
         clips, dt = train_stream.batch(args.batch)
         clips = augment(clips, args.flip, args.jitter, generator)
-        terms = step_loss(encoder, field, clips, dt, args.views, train_cfg, generator, bank)
+        terms = step_loss(encoder, field, clips, dt, args.views, train_cfg, generator, bank, predictor)
         state = terms.pop("pooled_state")
         if args.globalvar > 0:
             bank = state if bank is None else torch.cat([state, bank])[:args.bank]
@@ -269,7 +277,7 @@ def train(args, device) -> None:
         terms["loss"].backward()
         if args.agc > 0:
             clip_adaptively(encoder.parameters(), args.agc)
-        norm = torch.nn.utils.clip_grad_norm_(list(encoder.parameters()) + list(field.parameters()), args.clip)
+        norm = torch.nn.utils.clip_grad_norm_([p for m in trained for p in m.parameters()], args.clip)
         optimizer.step()
         if average is not None:
             average.update(step)
@@ -288,8 +296,10 @@ def train(args, device) -> None:
                 average.swap()
                 record_evaluation("eval_ema", step)
                 average.swap()
-            torch.save({"encoder": encoder.state_dict(), "field": field.state_dict(), "step": step,
-                        "args": vars(args)}, out / "checkpoint.pt")
+            saved = {"encoder": encoder.state_dict(), "field": field.state_dict(), "step": step, "args": vars(args)}
+            if predictor is not None:
+                saved["predictor"] = predictor.state_dict()
+            torch.save(saved, out / "checkpoint.pt")
             start = time.perf_counter()
 
 
@@ -303,6 +313,10 @@ def main() -> None:
     parser.add_argument("--out", help="directory of the log and the checkpoint")
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--width", type=int, default=256, help="D, the width of the latent")
+    parser.add_argument("--stage4-width", type=int, default=912,
+                        help="channels of stage 4 with --norm dyt_*; 912 in RegNetX-1.6GF")
+    parser.add_argument("--predictor-width", type=int, default=0,
+                        help="hidden width of the velocity field and of the cross-view predictors; 0: D")
     parser.add_argument("--norm", choices=("nf", "dyt_conv", "dyt_block"), default="nf",
                         help="nf: scaled weight standardization; dyt_conv, dyt_block: Dynamic Tanh per convolution or per block")
     parser.add_argument("--trunk", choices=("regnet", "dinov3_vitb16", "vjepa21_vitb", "imagenet_regnetx"),
@@ -335,6 +349,8 @@ def main() -> None:
     parser.add_argument("--beta", type=float, default=LossConfig.beta, help="weight of slowness in the training loss")
     parser.add_argument("--mu", type=float, default=LossConfig.mu, help="weight of the dense cross-view term in training")
     parser.add_argument("--nu", type=float, default=LossConfig.nu, help="weight of the pooled cross-view term in training")
+    parser.add_argument("--directed", action="store_true",
+                        help="cross-view terms as a regression: the local view predicts the detached global view")
     parser.add_argument("--spectral", type=float, default=0.0,
                         help="weight in training of the variance hinge along the principal axes")
     parser.add_argument("--gamma-max", type=float, default=LossConfig.gamma_max,
@@ -349,6 +365,8 @@ def main() -> None:
     parser.add_argument("--ema", type=float, default=0.0, help="decay of the average of the parameters, 0 for none")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
+    if args.stage4_width != 912 and (args.trunk != "regnet" or args.norm == "nf"):
+        parser.error("--stage4-width applies to the trunk trained here with --norm dyt_conv or dyt_block")
     if not torch.cuda.is_available():
         raise SystemExit("no CUDA device")
     if os.environ.get("CUDA_LAUNCH_BLOCKING") == "1":

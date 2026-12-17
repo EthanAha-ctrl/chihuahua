@@ -31,8 +31,8 @@ import torch
 from compare_encoders import BATCH, LABELS, centred_cosine, imagenette, linear_cka, normalized, video_frames
 
 SETS = ("imagenette", "video_pairs")
-ABSENT = {"trunk": "regnet", "trunk_head": 0, "attention": 0}  # options a checkpoint may predate, with the value
-#                                                                the network had before pretrain.py had the option
+# options a checkpoint may predate, with the value the network had before pretrain.py had the option
+ABSENT = {"trunk": "regnet", "trunk_head": 0, "attention": 0, "stage4_width": 912}
 
 
 def make_encoder(args: dict, device: torch.device) -> torch.nn.Module:
@@ -46,7 +46,7 @@ def make_encoder(args: dict, device: torch.device) -> torch.nn.Module:
     else:
         from dyt_regnet import DyTRegNetXEncoder
         encoder = DyTRegNetXEncoder(args["width"], placement=args["norm"].removeprefix("dyt_"),
-                                    attention=args["attention"])
+                                    attention=args["attention"], stage4=args["stage4_width"])
     return encoder.to(device).to(memory_format=torch.channels_last).eval()
 
 
@@ -126,7 +126,7 @@ def main() -> None:
         path = path / "checkpoint.pt" if path.is_dir() else path
         checkpoint = torch.load(path, map_location="cpu", weights_only=False)
         config = {**{k: v for k, v in ABSENT.items() if k not in checkpoint["args"]}, **checkpoint["args"]}
-        key = json.dumps({k: config[k] for k in ("seed", "width", "norm", "trunk", "trunk_head", "attention")})
+        key = json.dumps({k: config[k] for k in ("seed", "width", "norm", "trunk", "trunk_head", "attention", "stage4_width")})
         if key not in controls:
             torch.manual_seed(config["seed"])
             encoder = make_encoder(config, device)

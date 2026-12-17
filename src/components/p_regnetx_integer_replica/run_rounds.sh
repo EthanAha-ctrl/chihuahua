@@ -377,6 +377,29 @@ case $round in
     q0() { run 0 lr4e-3_24000_seed1 24000 $base --seed 1; }
     q1() { run 1 lr4e-3_lavib_18000 18000 $base lavib; }
     ;;
+44) # Round 43: 24000 steps with seed 1 1.18 and 1.15, LAVIB at 18000 steps 1.24 and 1.21. The checkpoint of 24000
+    # steps reads 0.250 on the 10 nearest neighbours of Imagenette against 0.214 at initialization, and its dense
+    # latent follows edges: the symmetric cross-view terms draw the global view towards what a crop of 6 x 6 cells
+    # can see. Round 44: the directed form (--directed), the local view regressing the detached global view through
+    # a predictor, with two seeds. The symmetric runs of 12000 steps to compare with are round35/lr4e-3_12000
+    # (seed 0) and round40/lr4e-3_12000_seed1. The dense and pooled terms of a directed run are regression errors:
+    # the held-out objective does not compare with the rounds before, and the runs are read with
+    # compare_checkpoints.py.
+    base="--norm dyt_block --lr 4e-3 --views 4 --spectral 10 --gamma-max 0.97 --datasets epic_kitchens_100 walking_tours"
+    q0() { run 0 directed_12000 12000 $base --directed; }
+    q1() { run 1 directed_12000_seed1 12000 $base --directed --seed 1; }
+    ;;
+45) # Round 44 was stopped near step 1200 of 12000 and has no result. Round 45: a latent of 8 dimensions, reached in
+    # steps: stage 4 at 96 channels instead of 912, so that the trunk narrows 408 -> 96 -> 16 (g and the gate logit, 8
+    # each) rather than widening to 912 before the head. The hidden layer of the velocity field and of the cross-view
+    # predictors stays at 256, so that the predictors are those of D = 256. One run with the directed cross-view
+    # terms, one with the symmetric ones. The slow channel is 1 of the 8. The objective does not compare across D;
+    # the runs are read with compare_checkpoints.py.
+    base="--norm dyt_block --lr 4e-3 --views 4 --spectral 10 --gamma-max 0.97 --datasets epic_kitchens_100 walking_tours"
+    narrow="--width 8 --stage4-width 96 --predictor-width 256"
+    q0() { run 0 d8_s96_directed 12000 $base $narrow --directed; }
+    q1() { run 1 d8_s96_symmetric 12000 $base $narrow; }
+    ;;
 *)
     echo "round $round is not defined" >&2
     exit 2

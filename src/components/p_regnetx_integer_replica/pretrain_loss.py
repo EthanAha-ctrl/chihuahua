@@ -14,6 +14,12 @@ N = B * V crops on a 12 x 12 grid, crop n belonging to clip n // V.
 
     loss = flow + lam * svreg + beta * slow + mu * dense + nu * pooled
 
+    dense, pooled: the state of a local view against that of the global view at the same place, and the mean of a
+    local view against the mean of the global view. Symmetric by default: a squared difference, with the gradient on
+    both sides. Directed (LossConfig.directed): the local side goes through a predictor and the global side carries
+    no gradient, so that the narrow view regresses what the wide view holds and the wide view is not drawn towards
+    what the narrow view can see.
+
 svreg and slow use the doubly centred residual of z: the mean over the clips at each position and step is removed,
 then the mean over the positions of each frame. The first `burn_in` steps only update the state and enter no term.
 """
@@ -45,6 +51,7 @@ class LossConfig:
     single_centring: bool = False  # SVReg on the residual without the second centring; False in the reference loss
     slow_fraction: int = 8  # the last 1 / slow_fraction of the channels form the slow channel
     embedding: int = 32
+    directed: bool = False  # cross-view terms as a regression of the global view from the local one; see above
 
 
 def integrate(head: torch.Tensor, steps: int, dt: torch.Tensor, gamma_max: float) -> tuple[torch.Tensor, torch.Tensor]:
@@ -73,10 +80,12 @@ def sinusoid(x: torch.Tensor, dim: int, max_period: float) -> torch.Tensor:
 class VelocityField(nn.Module):
     """v(x_tau, z(t), horizon, tau): one hidden layer of the width of the latent, applied to every token."""
 
-    def __init__(self, width: int, embedding: int):
+    def __init__(self, width: int, embedding: int, hidden: int | None = None):
+        """hidden: the width of the hidden layer; that of the latent when None."""
         super().__init__()
+        hidden = width if hidden is None else hidden
         self.embedding = embedding
-        self.net = nn.Sequential(nn.Linear(2 * width + 2 * embedding, width), nn.SiLU(), nn.Linear(width, width))
+        self.net = nn.Sequential(nn.Linear(2 * width + 2 * embedding, hidden), nn.SiLU(), nn.Linear(hidden, width))
 
     def forward(self, x_tau: torch.Tensor, condition: torch.Tensor, horizon: torch.Tensor, tau: torch.Tensor):
         """x_tau, condition: (..., D). horizon: (...,), in units of DT0. tau: (...,), in [0, 1]."""
@@ -157,10 +166,24 @@ def slowness(z: torch.Tensor, r: torch.Tensor, channels: int) -> torch.Tensor:
     return step / (2.0 * r[:, -channels:].var(dim=0).sum() + 1e-8)
 
 
-def cross_view(z_global: torch.Tensor, z_local: torch.Tensor, cells: torch.Tensor, views: int
-               ) -> tuple[torch.Tensor, torch.Tensor]:
+class CrossViewPredictor(nn.Module):
+    """The predictors of the directed cross-view terms, one hidden layer of the width of the latent each: `dense`
+    per token, from the state of a local view pooled 2 x 2 to the state of the global view in the same cell;
+    `pooled` from the mean of a local view to the mean of the global view. Used in training only."""
+
+    def __init__(self, width: int, hidden: int | None = None):
+        """hidden: the width of the hidden layers; that of the latent when None."""
+        super().__init__()
+        hidden = width if hidden is None else hidden
+        self.dense = nn.Sequential(nn.Linear(width, hidden), nn.SiLU(), nn.Linear(hidden, width))
+        self.pooled = nn.Sequential(nn.Linear(width, hidden), nn.SiLU(), nn.Linear(hidden, width))
+
+
+def cross_view(z_global: torch.Tensor, z_local: torch.Tensor, cells: torch.Tensor, views: int,
+               predictor: CrossViewPredictor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
     """z_global: (B, T', 24, 24, D). z_local: (B * V, T', 12, 12, D). cells: (B * V, 2), the row and column in the
-    global grid of the top-left cell of each crop. Returns the dense and the pooled consistency."""
+    global grid of the top-left cell of each crop. Returns the dense and the pooled consistency. With a predictor
+    the terms are directed: the local side passes through it and the global side is detached."""
     n, steps, side = z_local.shape[:3]
     half = side // 2
     pooled = z_local.reshape(n, steps, half, 2, half, 2, -1).mean(dim=(3, 5))
@@ -169,20 +192,26 @@ def cross_view(z_global: torch.Tensor, z_local: torch.Tensor, cells: torch.Tenso
     rows = (cells[:, 0:1] + offsets).view(n, 1, half, 1)
     cols = (cells[:, 1:2] + offsets).view(n, 1, 1, half)
     region = z_global[clip.view(n, 1, 1, 1), torch.arange(steps, device=z_local.device).view(1, steps, 1, 1), rows, cols]
-    dense = (pooled - region).pow(2).mean()
     whole = z_global.mean(dim=(2, 3))[clip]
-    return dense, (z_local.mean(dim=(2, 3)) - whole).pow(2).mean()
+    mean = z_local.mean(dim=(2, 3))
+    if predictor is not None:
+        pooled, mean = predictor.dense(pooled), predictor.pooled(mean)
+        region, whole = region.detach(), whole.detach()
+    return (pooled - region).pow(2).mean(), (mean - whole).pow(2).mean()
 
 
 def total_loss(z_global: torch.Tensor, z_local: torch.Tensor, dt: torch.Tensor, cells: torch.Tensor, views: int,
                field: VelocityField, cfg: LossConfig, generator: torch.Generator,
-               bank: torch.Tensor | None = None) -> dict[str, torch.Tensor]:
+               bank: torch.Tensor | None = None, predictor: CrossViewPredictor | None = None) -> dict[str, torch.Tensor]:
     """dt: (B,), the frame interval of each clip in seconds. Returns every term and their weighted sum under 'loss'.
 
     The double centring takes the mean of every frame out of SVReg, and the pooled cross-view term is zero when that
     mean is the same for every clip: a constant pooled state costs nothing. 'globalvar' is the hinge of spectral() on
     the pooled states of the clips (spread()); bank, (K, D), holds pooled states of earlier steps without gradient.
     'clip_share' is the share of the variance of the state, per channel, that lies between the pooled states of clips. 'pooled_state', (B, D), is what the caller appends to the bank; it is not a scalar."""
+    if cfg.directed != (predictor is not None):
+        raise ValueError("the directed cross-view terms and the predictor go together: "
+                         f"directed is {cfg.directed}, predictor is {'given' if predictor is not None else 'missing'}")
     if z_global.shape[0] < 2:
         raise ValueError("the mean over the clips needs at least 2 clips in a batch")
     width = z_global.shape[-1]
@@ -203,7 +232,7 @@ def total_loss(z_global: torch.Tensor, z_local: torch.Tensor, dt: torch.Tensor, 
     sv_local, min_local = svreg(r_local, cfg.directions, generator)
     slow_channels = width // cfg.slow_fraction
     slow = mix(slowness(kept_global, r_global, slow_channels), slowness(kept_local, r_local, slow_channels))
-    dense, pooled = cross_view(kept_global, kept_local, cells, views)
+    dense, pooled = cross_view(kept_global, kept_local, cells, views, predictor)
     sv = mix(sv_global, sv_local)
     sp_global, rank_global = spectral(r_global)
     sp_local, rank_local = spectral(r_local)

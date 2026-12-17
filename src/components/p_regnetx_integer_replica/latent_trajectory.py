@@ -71,7 +71,7 @@ def make_encoder(args: dict, device: torch.device) -> torch.nn.Module:
         encoder = NFRegNetXEncoder(args["width"])
     else:
         encoder = DyTRegNetXEncoder(args["width"], placement=args["norm"].removeprefix("dyt_"),
-                                    attention=args.get("attention", 0))
+                                    attention=args.get("attention", 0), stage4=args.get("stage4_width", 912))
     return encoder.to(device).to(memory_format=torch.channels_last).eval()
 
 

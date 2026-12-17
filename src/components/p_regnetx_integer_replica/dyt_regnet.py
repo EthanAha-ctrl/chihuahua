@@ -129,15 +129,18 @@ def dyt_stage(cin: int, cout: int, blocks: int, stride: int, per_conv: bool) -> 
 
 
 class DyTRegNetXEncoder(nn.Module):
-    def __init__(self, width: int, placement: str, in_channels: int = 6, attention: int = 0):
+    def __init__(self, width: int, placement: str, in_channels: int = 6, attention: int = 0,
+                 stage4: int = STAGE_CHANNELS[3]):
         """width: D. placement: 'conv' or 'block'. attention: transformer blocks between stage 4 and the head.
+        stage4: channels of stage 4, 912 in RegNetX-1.6GF; a multiple of the group width.
         Returns 2 * width channels on the 1/16 grid."""
         super().__init__()
         if placement not in ("conv", "block"):
             raise ValueError(f"placement is 'conv' or 'block', not {placement!r}")
         per_conv = placement == "conv"
         self.width = width
-        c1, c2, c3, c4 = STAGE_CHANNELS
+        c1, c2, c3 = STAGE_CHANNELS[:3]
+        c4 = stage4
         self.stem = conv(in_channels, STEM_CHANNELS, 3, 2)
         self.norm_stem = DyT(STEM_CHANNELS) if per_conv else nn.Identity()
         self.stage1 = dyt_stage(STEM_CHANNELS, c1, STAGE_BLOCKS[0], 2, per_conv)

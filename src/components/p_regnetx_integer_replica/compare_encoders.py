@@ -80,7 +80,7 @@ def load_ours(checkpoint: dict, trained: bool, device: torch.device):
         encoder = NFRegNetXEncoder(args["width"])
     else:
         encoder = DyTRegNetXEncoder(args["width"], placement=args["norm"].removeprefix("dyt_"),
-                                    attention=args.get("attention", 0))
+                                    attention=args.get("attention", 0), stage4=args.get("stage4_width", 912))
     if trained:
         encoder.load_state_dict(checkpoint["encoder"])
     encoder = encoder.to(device).to(memory_format=torch.channels_last).eval()

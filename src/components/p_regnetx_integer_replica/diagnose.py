@@ -248,7 +248,7 @@ def main() -> None:
     device = torch.device(f"cuda:{args.gpu}")
     run = Path(args.run)
     saved = torch.load(run / "checkpoint.pt", map_location=device)
-    settings = argparse.Namespace(**{"beta2": 0.95, "attention": 0, "attention_fp32": False, "datasets": None, "trunk": "regnet", "trunk_head": 0, **saved["args"]})
+    settings = argparse.Namespace(**{"beta2": 0.95, "attention": 0, "attention_fp32": False, "datasets": None, "trunk": "regnet", "trunk_head": 0, "stage4_width": 912, "predictor_width": 0, **saved["args"]})
     encoder, field, _ = build(settings, device)
     encoder.load_state_dict(saved["encoder"]); field.load_state_dict(saved["field"])
     encoder.eval()
